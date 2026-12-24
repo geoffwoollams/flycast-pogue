@@ -1,0 +1,20 @@
+The console's memory had a name for a moment, the same for all copies. One that started in that moment took a file in the folder it was
+started in instead, and so did every other one: two copies then had one memory, and their games crashed, stood still or showed
+each other's picture. It has no name now.
+
+diff --git a/core/linux/posix_vmem.cpp b/core/linux/posix_vmem.cpp
+index 2d42410..1571477 100644
+--- a/core/linux/posix_vmem.cpp
++++ b/core/linux/posix_vmem.cpp
+@@ -124,7 +124,10 @@ static int allocate_shared_filemem(unsigned size)
+ 	// Use Android's specific shmem stuff.
+ 	fd = ashmem_create_region("RAM", size);
+ #else
+-	#if !defined(__APPLE__)
++	#if defined(__linux__)
++		// Without a name, so that no other copy can have the same
++		fd = memfd_create("console", MFD_CLOEXEC);
++	#elif !defined(__APPLE__)
+ 		fd = shm_open("/dcnzorz_mem", O_CREAT | O_EXCL | O_RDWR, S_IREAD | S_IWRITE);
+ 		shm_unlink("/dcnzorz_mem");
+ 	#endif
