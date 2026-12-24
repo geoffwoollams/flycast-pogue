@@ -37,6 +37,8 @@ bool LoadState(const std::vector<uint8_t>& state);
 
 // What is on a port's memory unit now, or null
 uint8_t* Card(int port, size_t* size);
+// The first pixel of the video memory, as 5, 6 and 5 bits: for tests, as it is there whoever draws, and if nobody does
+uint16_t Pixel();
 
 // The tray: open it, change what is in it, and close it a moment later, as games look for that
 bool OpenTray();

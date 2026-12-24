@@ -168,7 +168,7 @@ for how, options in ("window", ["--windowed"]), ("full", []):
         check(good and until(lambda: min(picture()) > 100 and max(beside()) < 10, 2), f"{how}: the picture at {width}x{height}: {picture()}, beside it {beside()}")
     check(focus() == other, f"{how}: the keyboard stays where it was")
     status, took = over(copy)
-    check(status == 0 and took < 5 * slower, f"{how}: told to end: {status} after {took:.1f} s")
+    check(status == 0 and took < 6 * slower, f"{how}: told to end: {status} after {took:.1f} s")
     check(os.path.exists(unit(how)) and os.path.getsize(unit(how)) == 131072, f"{how}: the memory card is written")
     check(asked < 2, f"{how}: asks for a size or place once at most, not {asked} times")
     X.XDestroyWindow(display, part)

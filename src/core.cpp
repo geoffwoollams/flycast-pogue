@@ -7,6 +7,7 @@
 #include "types.h"
 #include "hw/maple/maple_devs.h"
 #include "hw/maple/maple_if.h"
+#include "hw/pvr/pvr_mem.h"
 #include "hw/sh4/sh4_sched.h"
 
 #include <cstdarg>
@@ -177,6 +178,8 @@ bool LoadState(const std::vector<uint8_t>& state)
   whole.resize(std::max(whole.size(), retro_serialize_size()));
   return retro_unserialize(whole.data(), whole.size());
 }
+
+uint16_t Pixel() { return uint16_t(vram[0] | vram[1] << 8); }
 
 uint8_t* Card(int port, size_t* size)
 {

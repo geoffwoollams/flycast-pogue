@@ -28,6 +28,7 @@ void Again();
 
 // Another console is in the network: the game goes on while the menu is open, as it does there
 bool Linked();
+int Others(); // how many
 void Report();
 
 } // namespace pogue::lan

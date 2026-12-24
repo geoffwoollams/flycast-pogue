@@ -1,5 +1,6 @@
 #include "script.h"
 
+#include "core.h"
 #include "lan.h"
 #include "video.h"
 
@@ -21,6 +22,8 @@ long s_turn;
 SDL_Joystick* s_pads[4];
 int s_count = 1;
 bool s_alike; // all of one model
+std::string s_colour;
+bool s_colours; // the script asks for them
 
 const std::map<std::string, int> BUTTONS = {
   {"a", SDL_GAMEPAD_BUTTON_SOUTH}, {"b", SDL_GAMEPAD_BUTTON_EAST}, {"x", SDL_GAMEPAD_BUTTON_WEST}, {"y", SDL_GAMEPAD_BUTTON_NORTH},
@@ -74,6 +77,35 @@ void Set(std::string name, float value)
   else Log("error script: no button %s", name.c_str());
 }
 
+// What the test disc for networks shows, and since when: the clock is the same for all copies on a computer
+void Colour()
+{
+  static const std::map<uint16_t, std::string> COLOURS = {{0xF800, "red"}, {0xFFE0, "yellow"}, {0x07E0, "green"}, {0x001F, "blue"}};
+  const auto it = COLOURS.find(core::Pixel());
+  const std::string now = it == COLOURS.end() ? "" : it->second;
+  if (now == s_colour) return;
+  s_colour = now;
+  SDL_Time time = 0;
+  SDL_GetCurrentTime(&time);
+  Log("script: %s at turn %ld, %lld ms", now.empty() ? "no colour" : now.c_str(), s_turn, static_cast<long long>(time / 1'000'000 % 1'000'000));
+}
+
+// Whether a command still has to wait; -1 if it isn't one that does. Several copies come to the same point with them, however
+// fast each of them is:
+//   linked [N]     N other consoles are in the network, or at least one
+//   alone          none is any more
+//   colour NAME    the test disc shows it
+//   until PATH...  all of these are there: what `mark PATH` makes
+int Waits(const std::vector<std::string>& words)
+{
+  if (words[0] == "linked") return lan::Others() < (words.size() > 1 ? std::atoi(words[1].c_str()) : 1);
+  if (words[0] == "alone") return lan::Linked();
+  if (words[0] == "colour" && words.size() > 1) return s_colour != words[1];
+  std::error_code error;
+  if (words[0] == "until") return !std::all_of(words.begin() + 1, words.end(), [&](const std::string& path) { return fs::exists(path, error); });
+  return -1;
+}
+
 } // namespace
 
 bool Active() { return s_active; }
@@ -117,7 +149,11 @@ bool Read()
         s_commands.emplace(turn + i * std::atol(words[2].c_str()), std::vector<std::string>{"hold", words[1]});
         s_commands.emplace(turn + i * std::atol(words[2].c_str()) + 6, std::vector<std::string>{"release", words[1]});
       }
-    else s_commands.emplace(turn, words);
+    else
+    {
+      s_colours |= words[0] == "colour";
+      s_commands.emplace(turn, words);
+    }
   }
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, background ? "1" : "0");
   return true;
@@ -135,12 +171,22 @@ void Start()
 void Run(void (*other)(const std::vector<std::string>& words))
 {
   if (!s_active) return;
+  if (s_colours) Colour();
+  static uint64_t waiting_since;
   for (auto it = s_commands.begin(); it != s_commands.end() && it->first <= s_turn; it = s_commands.erase(it))
   {
     const std::vector<std::string>& words = it->second;
-    // The turns stop until there is another console, or none any more
-    if ((words[0] == "linked" && !lan::Linked()) || (words[0] == "alone" && lan::Linked())) return;
-    if (words[0] == "linked" || words[0] == "alone") continue;
+    // The turns stop until it is so
+    if (const int waits = Waits(words); waits >= 0)
+    {
+      if (!waiting_since) waiting_since = SDL_GetTicks();
+      if (waits) return;
+      std::string all;
+      for (const std::string& word : words) all += (all.empty() ? "" : " ") + word;
+      Log("script: %s after %d ms", all.c_str(), int(SDL_GetTicks() - waiting_since));
+      waiting_since = 0;
+      continue;
+    }
     if (words[0] == "hold" && words.size() > 1) Set(words[1], words.size() > 2 ? std::strtof(words[2].c_str(), nullptr) : 1);
     else if (words[0] == "release" && words.size() > 1) Set(words[1], 0);
     else if (words[0] == "keydown" && words.size() > 1) Key(words[1], true);
@@ -166,6 +212,7 @@ void Run(void (*other)(const std::vector<std::string>& words))
         for (const char* trigger : {"l", "r"}) Set(std::to_string(pad + 1) + ":" + trigger, 0);
       }
     }
+    else if (words[0] == "mark" && words.size() > 1) std::ofstream(words[1]) << s_turn;
     else other(words);
   }
   ++s_turn;

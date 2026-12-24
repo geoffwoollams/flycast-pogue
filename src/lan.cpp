@@ -541,6 +541,7 @@ void Again()
 }
 
 bool Linked() { return s_open && !s_peers.empty(); }
+int Others() { return s_open ? int(s_peers.size()) : 0; }
 
 void Report()
 {

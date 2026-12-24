@@ -51,6 +51,7 @@ play() {
         FLYCAST_POGUE_SCRIPT="$dir/script" $DESKTOP timeout -k 5 $((60 * slower)) env ${PRELOAD:+LD_PRELOAD="$PRELOAD"} "$program" launch "$path" --windowed "$@" > "$dir/out" 2> "$dir/err"
     local got=$?
     [ $got = "$status" ] && ok || bad "$name: exit status $got, not $status: $(cat "$dir/err" | head -3)"
+    [ $got = "$status" ] # for one in the background, whose counting is lost
 }
 code() { local got; got=$(json "$work/$1/out" 'd["error"]["code"]'); [ "$got" = "$2" ] && ok || bad "$1: code $got, not $2"; }
 colour() { python3 -I - "$@" <<'P'
@@ -200,9 +201,21 @@ play option "$game" 2 --nonsense x <<< "1 quit"
 mkdir -p "$work/window"
 env SDL_VIDEO_DRIVER=nonsense FLYCAST_POGUE_DATA="$work/window/data" timeout $((20 * slower)) "$program" launch "$game" > "$work/window/out" 2> /dev/null; code window no-window
 # the same game twice, with the same cards
-LP_NO_RAST=true DATA=$work/twice play twice-1 "$game" 0 <<< "150 quit" &
+LP_NO_RAST=true DATA=$work/twice play twice-1 "$game" 0 <<< "3 until @over
+4 quit" &
 for ((i = 0; i < 300 * slower; i++)); do grep -qs "^started" "$work/twice/log.txt" && break; sleep 0.1; done
-LP_NO_RAST=true DATA=$work/twice play twice-2 "$game" 1 <<< "1 quit"; code twice-2 already-running; wait $!
+LP_NO_RAST=true DATA=$work/twice play twice-2 "$game" 1 <<< "1 quit"; code twice-2 already-running; touch "$work/twice-1/over"; wait $! && ok || bad "twice-1"
+# one that has ended, but its disk isn't done with what was saved: the next start waits for it
+if cc -shared -fPIC tests/slow.c -o "$work/slow.so"; then
+    SLOW_UNTIL=$work/slow/done LP_NO_RAST=true PRELOAD=$work/slow.so DATA=$work/slow play slow-1 "$game" 0 <<< "fast on
+200 press b 4
+260 quit"
+    LP_NO_RAST=true DATA=$work/slow play slow-2 "$game" 0 <<< "1 quit" &
+    for ((i = 0; i < 200 * slower; i++)); do grep -qs "still ending" "$work/slow-2/err" && break; sleep 0.1; done
+    touch "$work/slow/done"; wait $! && ok || bad "slow-2"
+    grep -q "still ending: waited" "$work/slow/log.txt" && ok || bad "slow-2: didn't wait"
+    [ "$(stat -c %s "$work/slow/cards/$id/vmu1.bin")" = 131072 ] && [ ! -e "$work/slow/cards/$id/vmu1.bin.crash" ] && ok || bad "slow-1: the card isn't written"
+else bad "tests/slow.c doesn't compile"; fi
 # files of the player's that are broken
 mkdir -p "$work/broken/data/cards/$id" "$work/broken/data/states/$id"
 echo x > "$work/broken/data/cards/$id/vmu1.bin"; echo x > "$work/broken/data/states/$id/slot1.state"
@@ -218,7 +231,8 @@ read -r red _ blue <<< "$(colour "$work/broken/1.png")"; [ "$red" -gt 240 ] && [
 echo "$passed $failed" > "$work/3.count"; } > "$work/3.log" 2>&1 &
 
 # The main thread gets stuck, and the game is told to end: it has to be gone in MOST milliseconds, counted from the signal, or
-# from the "hang" in the log where the script does what the player does.
+# from the "hang" in the log where the script does what the player does. The program's own clocks take most of that; 3 seconds more are for
+# a busy computer to get to it. By force, but for one that isn't stuck for long
 # stuck NAME MOST term|script [OPTION...] < SCRIPT
 stuck() {
     local name=$1 most=$2 how=$3 dir=$work/$1; shift 3
@@ -231,7 +245,8 @@ stuck() {
     while kill -0 $pid 2> /dev/null; do [ $(((${EPOCHREALTIME/./} - start) / 1000)) -lt $((30000 * slower)) ] || kill -9 $pid; sleep 0.02; done
     wait $pid; got=$?; took=$(((${EPOCHREALTIME/./} - start) / 1000))
     echo "$name: gone after $took ms" >> "$work/times"
-    [ $got = 0 ] && [ $took -lt $((most * slower)) ] && ok || bad "$name: exit status $got after $took ms"
+    [ $got = 0 ] && [ $took -lt $((most * slower + 3000)) ] && ok || bad "$name: exit status $got after $took ms"
+    [ $name = healthy ] || log $name "ended by force"
 }
 unwritten() { [ ! -e "$work/$1/data/cards/$id/vmu1.bin" ] && ok || bad "$1: a card in the middle of saving was written"; }
 written() { [ "$(stat -c %s "$work/$1/data/cards/$id/vmu1.bin" 2> /dev/null)" = 131072 ] && ok || bad "$1: the card isn't written"; }
@@ -239,7 +254,7 @@ written() { [ "$(stat -c %s "$work/$1/data/cards/$id/vmu1.bin" 2> /dev/null)" = 
 stuck healthy 1500 term <<< "50 card
 150 hang picture 1"; written healthy
 stuck frame 3000 term <<< "50 card
-150 hang frame"; written frame; log frame "ended by force"
+150 hang frame"; written frame
 stuck saving 3000 term <<< "50 card
 55 hang frame"; unwritten saving
 stuck picture 3000 term <<< "50 hang picture"
@@ -379,9 +394,11 @@ echo "$passed $failed" > "$work/9.count"; } > "$work/9.log" 2>&1 &
 
 # Consoles in a network, with a program that sends frames as long as they can be to all and to the other one by turns: yellow while
 # nobody is there, green when both kinds come whole and the router's list has it, blue while the other one holds A, red if something is wrong. Two computers are two
-# network namespaces. one NAME DISC [OPTION...] < SCRIPT
+# network namespaces. The copies run at speeds of their own, so none counts on what another does at some time: it waits for what it
+# looks for (src/script.cpp), makes a file once it has seen it, and leaves when the others have theirs.
+# one NAME DISC [OPTION...] < SCRIPT, in which @ is its own folder and % the one all of them are in
 one() {
-    local dir=$work/$1 path=$work/discs/$2; shift 2; mkdir -p "$dir"; sed "s#@#$dir/#g" > "$dir/script"
+    local dir=$work/$1 path=$work/discs/$2; shift 2; mkdir -p "$dir"; sed "s#@#$dir/#g; s#%#$work/#g" > "$dir/script"
     env SDL_VIDEO_DRIVER=${DRIVER:-offscreen} SDL_AUDIO_DRIVER=dummy HOME="$dir" FLYCAST_POGUE_DATA="$dir/data" FLYCAST_POGUE_SCRIPT="$dir/script" \
         timeout --foreground -k 5 $((${LIMIT:-60} * slower)) "$program" launch "$path" --windowed --set network=broadband "$@" > "$dir/out" 2> "$dir/err"
     echo $? > "$dir/status"
@@ -402,11 +419,11 @@ paint() { # what a picture shows
     if [ -z "$red" ]; then echo nothing; elif [ "$red" -gt 200 ]; then [ "$green" -gt 200 ] && echo yellow || echo red
     elif [ "$green" -gt 150 ]; then echo green; elif [ "$blue" -gt 200 ]; then echo blue; else echo "$red $green $blue"; fi
 }
-sees() { # with an emulated processor: that they are linked, if they should be
-    local got; if [ "$slower" != 1 ]; then [ "$1 $2" != "${1%/*}/1 green" ] || linked "${1%/*}"; return; fi
+sees() { # PICTURE COLOUR
+    # what the console has in its memory was waited for in any case
+    local got; if [ "$slower" != 1 ]; then [ -e "$work/$1.png" ] && ok || bad "$1 was never $2"; return; fi
     got=$(paint "$1"); [ "$got" = "$2" ] && ok || bad "$1 is $got, not $2"
 }
-linked() { grep -q "another console" "$work/$1/data/log.txt" && ok || bad "$1: not linked"; }
 ended() { local got; got=$(cat "$work/$1/status" 2> /dev/null); [ "$got" = "$2" ] && ok || bad "$1: exit status $got, not $2"; }
 without() { grep -q "$2" "$work/$1/data/log.txt" && bad "$1: \"$2\" in log.txt" || ok; }
 one_by_one() { [ "$slower" = 1 ] || wait; } # an emulated processor has no time for all of them
@@ -421,7 +438,12 @@ soon() { # NAME: whether NAME-1 and NAME-2 have found each other within 30 secon
         grep -qs "another console" "$work/$1-1/data/log.txt" && grep -qs "another console" "$work/$1-2/data/log.txt" && { touch "$work/$1-soon"; break; }; sleep 0.1
     done
 }
-export -f one stop ready soon; export model work program slower LAN_TEST_TAILSCALE=/nonexistent
+meet() { # OTHER [END]: the script of two that meet, see each other, and end
+    echo "$meets
+12 until %$1/met
+13 ${2:-quit}"
+}
+export -f one stop ready soon meet; export model work program slower LAN_TEST_TAILSCALE=/nonexistent
 disc="net/Net.gdi" another="net/Other Net.gdi"; export disc another
 { passed=0 failed=0
 if ! unshare --map-current-user --keep-caps -mn true 2> /dev/null; then echo "no network namespaces here: the network isn't tested"
@@ -429,90 +451,132 @@ else
 # one leaves, and another takes its place; no menu holds the game up, and no state is loaded in a match
 export meets='fast on
 3 linked
-200 shot @1.png' stays='fast on
+4 colour green
+7 shot @1.png
+8 mark @met' stays='fast on
 3 linked
-200 shot @1.png
-210 save 1
-220 load 1
-230 menu
-300 shot @2.png
-310 press b 2
-400 shot @3.png
-410 alone
-700 shot @4.png
-701 linked
-900 shot @5.png
-910 quit'
+4 colour green
+7 shot @1.png
+8 mark @met
+10 save 1
+20 load 1
+30 menu
+100 mark @open
+101 colour blue
+104 shot @2.png
+105 mark @blue
+110 press b 2
+200 colour green
+203 shot @3.png
+204 mark @green
+205 alone
+206 colour yellow
+209 shot @4.png
+210 mark @yellow
+211 linked
+212 colour green
+215 shot @5.png
+216 mark @again
+217 until %follows/met
+220 quit'
 lan 'one stays "$disc" <<< "$stays" & a=$!
     there "one leaves \"\$disc\" <<< \"\$meets
-250 hold a
-350 release a
-460 quit\"; one follows \"\$disc\" <<< \"\$meets
-400 quit\""; wait $a' &
+12 until %stays/open
+13 hold a
+14 until %stays/blue
+15 release a
+16 until %stays/green
+20 quit\"; until [ -e \$work/stays/yellow ] || [ -e \$work/stays/status ]; do sleep 0.1; done
+    one follows \"\$disc\" <<< \"\$meets
+12 until %stays/again
+20 quit\""; wait $a' &
 one_by_one
 # one crashes; the other one goes on
 lan 'one survives "$disc" <<< "$meets
-201 alone
-500 shot @2.png
-510 quit" & a=$!
-    there "one crashes \"\$disc\" <<< \"\$meets
-260 crash\""; wait $a' &
+12 alone
+13 colour yellow
+16 shot @2.png
+20 quit" & a=$!
+    there "meet survives crash | one crashes \"\$disc\""; wait $a' &
 one_by_one
 # nothing is broadcast, and one knows the other's address
-BITS=32 lan 'one named "$disc" --set lan_peers=nowhere.invalid,10.9.0.2 <<< "$meets
-210 quit" & a=$!
-    there "one called \"\$disc\" <<< \"\$meets
-210 quit\""; wait $a' &
+BITS=32 lan 'meet called | one named "$disc" --set lan_peers=nowhere.invalid,10.9.0.2 & a=$!
+    there "meet named | one called \"\$disc\""; wait $a' &
 one_by_one
-# 20 ms each way with some loss
+# 20 ms each way with some loss: they stay together
+export stay='300 colour green
+303 shot @2.png
+304 mark @stayed'
 lan 'tc qdisc add dev here root netem delay 20ms 4ms loss 1%; nsenter --keep-caps -t $other -n tc qdisc add dev there root netem delay 20ms 4ms loss 1%
     one far-1 "$disc" <<< "$meets
-500 shot @2.png
-510 quit" & a=$!
+$stay
+305 until %far-2/stayed
+310 quit" & a=$!
     there "one far-2 \"\$disc\" <<< \"\$meets
-500 shot @2.png
-510 quit\""; wait $a' &
+\$stay
+305 until %far-1/stayed
+310 quit\""; wait $a' &
 one_by_one
 # three copies on one computer, with another game and one that has the network switched off
 lan 'for n in 1 2 3; do one "three-$n" "$disc" <<< "fast on
-400 shot @1.png
-800 shot @2.png
-1200 shot @3.png
-1210 quit" & p="$p $!"; done
-    one other "$another" <<< "fast on
-800 shot @1.png
-810 quit" & p="$p $!"
+3 linked 2
+4 colour green
+7 shot @1.png
+8 mark @met
+9 until %three-1/met %three-2/met %three-3/met %other/met
+20 quit" & p="$p $!"; done
+    one other "$another" <<< "fast off
+3 until %three-1/met %three-2/met %three-3/met
+100 colour yellow
+103 shot @1.png
+104 mark @met
+105 quit" & p="$p $!"
     one off "$disc" --set network=off <<< "fast on
 400 shot @1.png
 410 quit" & p="$p $!"; wait $p' &
 one_by_one
-# two copies on one computer with a controller each: each one's player is the first of its own console
+# two copies on one computer with a controller each: each one's player is the first of its own console. First each holds a button of
+# the controller that is the other copy's, and in more than a second nobody sees it
 lan 'one own-1 "$disc" --only-players --player $model=1 <<< "pads 2 alike
 $meets
-210 hold 2:a
-280 shot @2.png
-290 hold 1:a
-400 shot @3.png
-500 quit" & a=$!
+13 hold 2:a
+14 mark @held
+15 until %own-2/held
+100 colour green
+101 shot @2.png
+102 mark @unseen
+103 until %own-2/unseen
+104 hold 1:a
+105 until %own-2/blue
+106 colour green
+109 shot @3.png
+110 quit" & a=$!
     one own-2 "$disc" --only-players --player "$model#2=1" <<< "pads 2 alike
 $meets
-210 hold 1:a
-280 shot @2.png
-400 shot @3.png
-500 quit"; wait $a' &
+13 hold 1:a
+14 mark @held
+15 until %own-1/held
+100 colour green
+101 shot @2.png
+102 mark @unseen
+103 until %own-1/unseen
+104 colour blue
+107 shot @3.png
+108 mark @blue
+110 quit"; wait $a' &
 one_by_one
 # what comes from strangers does nothing
-lan 'python3 -I tests/stranger.py $((40 * slower)) > $work/stranger & s=$!
+lan 'python3 -I tests/stranger.py $((60 * slower)) > $work/stranger & s=$!
     for n in 1 2; do one "hostile-$n" "$disc" <<< "$meets
-700 shot @2.png
-710 quit" & p="$p $!"; done; wait $p; kill $s; wait $s' &
+$stay
+305 until %hostile-$((3 - n))/stayed
+310 quit" & p="$p $!"; done; wait $p; kill $s; wait $s' &
 one_by_one
 # the end is as quick while a console is waited for, and with one there
 lan 'one waiting "$disc" <<< "fast on
 400 term"' &
 one_by_one
-lan 'for n in 1 2; do one "ends-$n" "$disc" <<< "$meets
-210 term" & p="$p $!"; done; wait $p' &
+lan 'for n in 1 2; do meet "ends-$((3 - n))" term | one "ends-$n" "$disc" & p="$p $!"; done; wait $p' &
 one_by_one
 # through WireGuard alone, which broadcasts nothing; and with another network beside it, which is nearer
 if command -v wg > /dev/null; then
@@ -520,25 +584,27 @@ if command -v wg > /dev/null; then
     tunnel() { ip link add vpn mtu 1280 type wireguard; wg set vpn listen-port 5000 private-key <(echo $1) peer $(wg pubkey <<< $2) allowed-ips 10.66.0.0/24 endpoint $4:5000; ip addr add $3/24 dev vpn; ip link set vpn up; }
     export -f tunnel; tunnel $one $two 10.66.0.1 10.9.0.2; there tunnel $two $one 10.66.0.200 10.9.0.1'
     lan "$tunnels"'; export LAN_TEST_INTERFACES=vpn
-    one vpn-1 "$disc" <<< "$meets
-210 quit" & a=$!
-    there "one vpn-2 \"\$disc\" <<< \"\$meets
-210 quit\""; wait $a' &
+    meet vpn-2 | one vpn-1 "$disc" & a=$!
+    there "meet vpn-1 | one vpn-2 \"\$disc\""; wait $a' &
 one_by_one
-    lan "$tunnels"'; one near-1 "$disc" --set lan_peers=10.66.0.200 <<< "$meets
-210 quit" & a=$!
+    lan "$tunnels"'
+    # (a nearer way is only taken once it is heard of)
+    one near-1 "$disc" --set lan_peers=10.66.0.200 <<< "$meets
+$stay
+305 until %near-2/stayed
+310 quit" & a=$!
     there "one near-2 \"\$disc\" --set lan_peers=10.66.0.1 <<< \"\$meets
-210 quit\""; wait $a' &
+\$stay
+305 until %near-1/stayed
+310 quit\""; wait $a' &
 one_by_one
     # another game has the first port on both computers. By turns the second one is reached after 40 seconds, which is too late
     lan "$tunnels"'; export LAN_TEST_INTERFACES=vpn
     export LIMIT=150; one first-1 "$another" <<< "999999 quit" & a=$!
     there "one first-2 \"\$another\" <<< \"999999 quit\"" & b=$!
     ready first-1 first-2
-    LIMIT=60; one second-1 "$disc" <<< "$meets
-210 quit" & c=$!
-    there "one second-2 \"\$disc\" <<< \"\$meets
-210 quit\"" & d=$!
+    LIMIT=60; meet second-2 | one second-1 "$disc" & c=$!
+    there "meet second-1 | one second-2 \"\$disc\"" & d=$!
     soon second; wait $c $d; stop $a $b; wait $a $b' &
 one_by_one
     # a game that has ended had the first port on both: each is alone at the second one
@@ -547,8 +613,7 @@ one_by_one
         [ $n = 1 ] && at=eval || at=there
         $at "one gone-$n \"\$another\" <<< \"999999 quit\"" & gone=$!
         ready gone-$n
-        $at "one left-$n \"\$disc\" <<< \"\$meets
-210 quit\"" & left="$left $!"
+        $at "meet left-$((3 - n)) | one left-$n \"\$disc\"" & left="$left $!"
         ready left-$n
         stop $gone; wait $gone
     done; soon left; wait $left' &
@@ -577,7 +642,10 @@ for name in stays leaves follows survives crashes named called far-1 far-2 hosti
 for name in far-1/2 far-2/2 hostile-1/2 hostile-2/2 stays/3 stays/5; do sees $name green; done
 for name in own-1/1 own-1/2 own-1/3 own-2/1 own-2/2; do sees $name green; done; sees own-2/3 blue
 sees stays/2 blue; sees stays/4 yellow; sees survives/2 yellow; sees other/1 yellow; sees off/1 red
+for n in 1 2 3; do sees three-$n/1 green; done
 [ "$(grep -c "another console" "$work/stays/data/log.txt")" = 2 ] && ok || bad "stays: not in twice"
+# nobody was lost on the way
+for name in stays leaves follows own-1 own-2 far-1 far-2 near-1 near-2 three-1 three-2 three-3; do without $name "nothing from the console"; done
 log stays "state 1: not loaded while others are in the network"
 for n in 1 2 3; do [ "$(grep -c "another console" "$work/three-$n/data/log.txt")" = 2 ] && ok || bad "three-$n: not with both others"; done
 read -r sent _ heard _ < "$work/stranger"; [ "$sent" -gt 1000 ] && [ "$heard" -gt 0 ] && ok || bad "strangers: $sent sent, $heard heard"
