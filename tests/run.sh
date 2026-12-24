@@ -296,7 +296,8 @@ model=ff00c23affff0000ffff000000007601
 ( passed=0 failed=0
 share() { # NAME WHAT-IS-HELD [OPTION...]
     local name=$1 want=$2 got; shift 2
-    LP_NO_RAST=true play "$name" "$game" 0 --set network=off "$@" <<'S'
+    # (without the menu that opens when a controller is away for more than a second: on a busy computer the turns below take that long)
+    POGUE_OVERLAY_DISCONNECT=0 LP_NO_RAST=true play "$name" "$game" 0 --set network=off "$@" <<'S'
 pads 3 alike
 20 hold 1:a
 20 hold 2:b
