@@ -25,12 +25,13 @@ using Bytes = std::vector<uint8_t>;
 using Mac = std::array<uint8_t, 6>;
 
 constexpr uint32_t MARK = 0x4C504344; // "DCPL"
-constexpr uint8_t VERSION = 1;
+constexpr uint8_t VERSION = 2;
 enum Kind : uint8_t { HELLO = 1, BYE = 2, FRAME = 3 };
 
 constexpr size_t SMALLEST = 14, LARGEST = 1518; // an Ethernet frame
 constexpr size_t PART = 1200;                   // of a frame in one message: with it, a packet fits into any VPN's
 constexpr size_t MOST_PEERS = 32, MOST_WAITING = 256;
+constexpr int MOST_ANSWERS = 2000; // to greetings, in HELLO_EVERY
 constexpr uint64_t HELLO_EVERY = 500, LOST_AFTER = 5000; // milliseconds
 
 // The router of this network: each console has its own, inside this program
@@ -42,6 +43,7 @@ struct Peer
   uint64_t id = 0;
   net::Address at{};
   int nearness = 0;
+  uint64_t word = 0;     // what it wants to hear back
   uint64_t heard = 0;    // from that address
   Mac mac{};
   uint32_t ip = 0;
@@ -55,6 +57,8 @@ struct Peer
 
 Game s_game;
 uint64_t s_id, s_name; // this console, as long as it is on; and the game
+uint64_t s_secret;     // nobody else knows it
+int s_answers;
 Mac s_mac;
 uint32_t s_ip;
 bool s_leased; // the game was told its address: it stays
@@ -312,18 +316,22 @@ void FromConsole(Bytes frame)
     if (all || std::equal(peer.mac.begin(), peer.mac.end(), frame.begin())) SendFrame(peer, number, frame);
 }
 
-void SayHello(const net::Address* to)
+// What only one who gets the messages for that address can know. A console is believed once it says it back: so nobody else can take its
+// place by repeating its greetings, or have frames sent to somebody who never asked for them
+uint64_t Word(const net::Address& to, uint64_t id)
+{
+  const uint64_t about[] = {to.sin_addr.s_addr, to.sin_port, id};
+  return XXH64(about, sizeof about, s_secret);
+}
+
+void SayHello(const net::Address& to, uint64_t id, uint64_t back)
 {
   net::Writer hello = Message(HELLO);
   hello.Put(s_name);
   for (const uint8_t byte : s_mac) hello.Put(byte);
-  hello.Put(s_ip);
-  if (to) net::Send(*to, hello.data);
-  else
-  {
-    net::SendToAll(hello.data);
-    for (const Peer& peer : s_peers) net::Send(peer.at, hello.data);
-  }
+  hello.Put(s_ip).Put(id ? Word(to, id) : 0).Put(back);
+  if (id) net::Send(to, hello.data);
+  else net::SendToAll(hello.data);
 }
 
 std::string Text(const net::Address& at)
@@ -340,8 +348,15 @@ void GetHello(uint64_t id, const net::Address& from, net::Reader& reader)
   Mac mac;
   for (uint8_t& byte : mac) byte = reader.Get<uint8_t>();
   const uint32_t ip = reader.Get<uint32_t>();
+  const uint64_t word = reader.Get<uint64_t>(), back = reader.Get<uint64_t>();
   if (!reader.Good() || name != s_name || (ip & MASK) != NETWORK || mac[0] & 1 || mac == ROUTER_MAC) return;
   auto peer = std::find_if(s_peers.begin(), s_peers.end(), [&](const Peer& p) { return p.id == id; });
+  if (back != Word(from, id))
+  {
+    // It hasn't heard from here yet, at that address. (To all it says the same for ever, also to those it knows)
+    if ((peer == s_peers.end() || word || !net::Same(peer->at, from)) && ++s_answers <= MOST_ANSWERS) SayHello(from, id, word);
+    return;
+  }
   const int nearness = net::Nearness(from);
   if (peer == s_peers.end())
   {
@@ -357,7 +372,7 @@ void GetHello(uint64_t id, const net::Address& from, net::Reader& reader)
     s_peers.push_back(fresh);
     peer = s_peers.end() - 1;
     Log("network: another console at %s", Text(from).c_str());
-    SayHello(&from);
+    SayHello(from, id, word);
   }
   // The same one can be heard over several ways: the nearest of those that work is taken
   else if (!net::Same(peer->at, from))
@@ -366,7 +381,7 @@ void GetHello(uint64_t id, const net::Address& from, net::Reader& reader)
     peer->at = from, peer->nearness = nearness;
     Log("network: that console is nearer at %s", Text(from).c_str());
   }
-  peer->heard = now, peer->mac = mac, peer->ip = ip;
+  peer->heard = now, peer->word = word, peer->mac = mac, peer->ip = ip;
   // Two consoles have one number only if somebody copied the folder. The one with the greater id takes another
   if ((ip == s_ip || mac == s_mac) && id < s_id)
   {
@@ -448,7 +463,7 @@ void Listen()
     if (reader.Get<uint32_t>() != MARK || reader.Get<uint8_t>() != VERSION) continue;
     const uint8_t kind = reader.Get<uint8_t>();
     const uint64_t id = reader.Get<uint64_t>();
-    if (!reader.Good() || id == s_id) continue;
+    if (!reader.Good() || !id || id == s_id) continue;
     if (kind == HELLO)
     {
       GetHello(id, from, reader);
@@ -480,7 +495,8 @@ bool Start()
   if (s_open) return true;
   if (!net::Open(s_game.peers)) return false;
   std::random_device random;
-  s_id = uint64_t(random()) << 32 | random();
+  s_id = (uint64_t(random()) << 32 | random()) | 1; // never 0
+  s_secret = uint64_t(random()) << 32 | random();
   s_open = true;
   s_said_hello = 0;
   Log("network: on");
@@ -525,7 +541,9 @@ void Update()
   }), s_peers.end());
   if (s_said_hello && now - s_said_hello < HELLO_EVERY) return;
   s_said_hello = now;
-  SayHello(nullptr);
+  s_answers = 0;
+  SayHello({}, 0, 0);
+  for (const Peer& peer : s_peers) SayHello(peer.at, peer.id, peer.word);
 }
 
 void Begin()

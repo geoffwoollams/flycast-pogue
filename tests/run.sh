@@ -658,7 +658,8 @@ for n in 1 2 3; do sees three-$n/1 green; done
 for name in stays leaves follows own-1 own-2 far-1 far-2 near-1 near-2 three-1 three-2 three-3; do without $name "nothing from the console"; done
 log stays "state 1: not loaded while others are in the network"
 for n in 1 2 3; do [ "$(grep -c "another console" "$work/three-$n/data/log.txt")" = 2 ] && ok || bad "three-$n: not with both others"; done
-read -r sent _ heard _ < "$work/stranger"; [ "$sent" -gt 1000 ] && [ "$heard" -gt 0 ] && ok || bad "strangers: $sent sent, $heard heard"
+read -r sent _ heard _ _ believed _ < "$work/stranger"
+[ "$sent" -gt 1000 ] && [ "$heard" -gt 0 ] && [ "$believed" = 3 ] && ok || bad "strangers: $sent sent, $heard heard, $believed believed"
 without off "network:"; without other "another console"
 [ ! -e "$work/starts/data/log.txt" ] || without starts "network:"
 fi
