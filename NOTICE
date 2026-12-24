@@ -6,6 +6,9 @@ Geoff Woollams's own work in flycast-pogue (src/, scripts/, tests/, docker/, .gi
 licensed under the GNU General Public License, version 3 or (at your option)
 any later version (LICENSE).
 
+The part of src/arena_sh4.c that follows the server of Quake III Arena is Copyright (C) 1999-2005 Id Software, Inc.,
+and under the GNU General Public License, version 2 or (at your option) any later version, without the term below.
+
 flycast-pogue is built around Flycast, which is under the GNU General Public License, version 2 or (at your option)
 any later version, without the term below. Flycast and the libraries keep their own licences and notices.
 

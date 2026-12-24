@@ -39,9 +39,10 @@ One term is added under section 7(b) of the GPL 3: the attribution **"Based on f
 https://github.com/geoffwoollams/flycast-pogue"** must be kept in every copy, modified version and work based on it. [NOTICE](NOTICE)
 says where. It is for flycast-pogue's own work, not Flycast's.
 
-The source of all it is made from is in `upstream/`, as its authors have it, each under its own licence. Our changes to it are in `patches/`.
+The source of all it is made from is in `upstream/`, as its authors have it but without the parts that aren't built, each under its own
+licence. Our changes to it are in `patches/`.
 
 The names of games come from [Redump](https://redump.info).
 
-There is nothing of Sega's in this repository or its releases, and no games. Dreamcast is a trademark of Sega, which has no part in this
-project.
+There is no BIOS or other system software of Sega's in this repository or its releases, and no games. Dreamcast is a trademark of Sega,
+which has no part in this project.

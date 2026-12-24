@@ -24,7 +24,7 @@ Public License, version 3 or later (LICENSE), with an attribution that must be k
 version 2 or later, and xBRZ, a part of it, under version 3: so the program as a whole is under version 3. The source of all of it, as it
 is built here, is flycast-pogue-source.tar.xz in the same release, and https://github.com/geoffwoollams/flycast-pogue at $tag.
 
-It has no BIOS of Sega's in it. What stands in for one is Flycast's own work, and its letters come from three fonts of X11 (below).
+It has no BIOS of Sega's in it. What stands in for one is part of Flycast, and its letters come from three fonts of X11 (below).
 
 The names of games (src/names.txt) are from Redump's lists, which Redump calls \"publicly available information to be used
 however people see fit\"."
@@ -54,8 +54,13 @@ are those of zstd below.
 E
 show "xBRZ: License.txt" < $dep/xbrz/License.txt
 show "The console's letters (fonts/biosfont.cpp says how they are put together)" << 'E'
-Made from three fonts of X11: 12x24rk, whose notice is below; jiskan24, which is in the public domain; and neep-iso8859-1-12x24,
-Copyright (C) Jim Knoble, under the GNU General Public License, version 2 or (at your option) any later version.
+Made from three fonts of X11, with these notices in them or with them:
+
+neep-iso8859-1-12x24: Copyright (C) Jim Knoble, under the GNU General Public License, version 2 or (at your option) any later version.
+
+jiskan24: "from JIS X 9052-1983, by permission to use"
+
+12x24rk: "Copyright (c) 1987, 1988 Sony Corp.", and
 
 Copyright 1989 by Sony Corp.
 
@@ -76,7 +81,8 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 E
-show "libelf (BSD 2-Clause)" << 'E'
+comment <(sed 1d $dep/libelf/include/elf/exec_elf.h) | show "libelf: include/elf/exec_elf.h"
+show "libelf, the rest (BSD 2-Clause)" << 'E'
 Copyright (c) 1999-2004 University of New South Wales
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following
@@ -110,6 +116,7 @@ show "nowide: LICENSE" < $dep/nowide/LICENSE
 comment $dep/libretro-common/include/libretro.h | show "libretro-common: libretro.h (and the same in its other files)"
 scripts/sdl-licences.sh upstream/SDL3
 show "pogue-overlay: THIRD-PARTY.md" < upstream/pogue-overlay/THIRD-PARTY.md
+show "pogue-overlay: core/fonts/OFL.txt" < upstream/pogue-overlay/core/fonts/OFL.txt
 show "pogue-overlay: COPYING.LIB" < upstream/pogue-overlay/COPYING.LIB
 show "pogue-overlay: NOTICE" < upstream/pogue-overlay/NOTICE
 show "libstdc++: copyright" < "$work/libstdc++"
