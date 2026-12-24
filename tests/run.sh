@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests dist/flycast-pogue with small discs of its own (tests/images.py, disc.c): no games, no window, no sound. About half a minute.
+# Tests dist/flycast-pogue with small discs of its own (tests/images.py, disc.c): no games, no window anybody sees, no sound. About half a minute.
 # usage: tests/run.sh    SLOWER=N gives everything N times as long. What it made stays in build/tests/ to look at.
 cd "$(dirname "$0")/.." || exit 1
 work=$PWD/build/tests program=${FLYCAST_POGUE:-$PWD/dist/flycast-pogue} slower=${SLOWER:-1} failed=0 passed=0
@@ -47,8 +47,8 @@ id=$("$program" info "$work/discs/Test Game (Europe)" | sed -n 's/.*"id": "\(.*\
 play() {
     local name=$1 path=$2 status=$3; shift 3
     local dir=$work/$name; mkdir -p "$dir"; sed "s#@#$dir/#g" > "$dir/script"
-    env SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy HOME="$dir" FLYCAST_POGUE_DATA="${DATA:-$dir/data}" \
-        FLYCAST_POGUE_SCRIPT="$dir/script" timeout -k 5 $((60 * slower)) "$program" launch "$path" --windowed "$@" > "$dir/out" 2> "$dir/err"
+    env SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy HOME="$dir" FLYCAST_POGUE_DATA="${DATA:-$dir/data}" LATE_FILE="$dir/late" \
+        FLYCAST_POGUE_SCRIPT="$dir/script" $DESKTOP timeout -k 5 $((60 * slower)) env ${PRELOAD:+LD_PRELOAD="$PRELOAD"} "$program" launch "$path" --windowed "$@" > "$dir/out" 2> "$dir/err"
     local got=$?
     [ $got = "$status" ] && ok || bad "$name: exit status $got, not $status: $(cat "$dir/err" | head -3)"
 }
@@ -365,6 +365,18 @@ else
 fi
 echo "$passed $failed" > "$work/8.count"; } > "$work/8.log" 2>&1 &
 
+# The window's first event on a Wayland desktop, read by another thread before libdecor looks for it: the window opens at once
+# nonetheless, and no graphics card is given up for it
+{ passed=0 failed=0
+if ! command -v gamescope > /dev/null; then echo "no gamescope here: a window on Wayland isn't tested"
+elif cc -shared -fPIC tests/late.c -o "$work/late.so" -ldl; then
+    DESKTOP="tests/hidden-desktop.sh wayland" PRELOAD=$work/late.so play late "$game" 0 <<< "60 quit"
+    [ -s "$work/late/late" ] && ok || bad "late: nothing was late"
+    log late "^graphics: .*wayland"
+    grep -q "doesn't answer" "$work/late/data/log.txt" && bad "late: the window didn't open" || ok
+else bad "tests/late.c doesn't compile"; fi
+echo "$passed $failed" > "$work/9.count"; } > "$work/9.log" 2>&1 &
+
 # Consoles in a network, with a program that sends frames as long as they can be to all and to the other one by turns: yellow while
 # nobody is there, green when both kinds come whole and the router's list has it, blue while the other one holds A, red if something is wrong. Two computers are two
 # network namespaces. one NAME DISC [OPTION...] < SCRIPT
@@ -579,7 +591,7 @@ wait
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
 [ "$before" = "$after" ] && ok || bad "something was written beside the discs"
-for n in 1 2 3 4 5 7 8 6; do
+for n in 1 2 3 4 5 7 8 9 6; do
     cat "$work/$n.log"
     read -r p f < "$work/$n.count" || f=1
     passed=$((passed + p)) failed=$((failed + f))

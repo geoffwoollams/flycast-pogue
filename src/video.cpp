@@ -11,9 +11,28 @@
 #include <cstdlib>
 #include <cstring>
 
+// SDL's own pointer to the function in libdecor, which draws the window's frame where the desktop doesn't. Null without libdecor
+extern "C" int (*WAYLAND_libdecor_dispatch)(struct libdecor*, int timeout);
+
 namespace pogue::video {
 
 namespace {
+
+int (*s_libdecor_dispatch)(struct libdecor*, int);
+
+// SDL waits here for the window's first event without a time limit. When SDL's thread for the pointer has read that event already,
+// libdecor handles it and then waits for another, which doesn't come. SDL looks again each time this returns
+int DispatchLibdecor(struct libdecor* context, int timeout)
+{
+  return s_libdecor_dispatch(context, timeout < 0 ? 50 : timeout);
+}
+
+void LimitLibdecor()
+{
+  if (!WAYLAND_libdecor_dispatch || WAYLAND_libdecor_dispatch == DispatchLibdecor) return;
+  s_libdecor_dispatch = WAYLAND_libdecor_dispatch;
+  WAYLAND_libdecor_dispatch = DispatchLibdecor;
+}
 
 // OpenGL's functions, found at run time
 #define FUNCTIONS(X) \
@@ -321,6 +340,7 @@ bool Open(const std::string& title, bool windowed, bool widescreen, SDL_WindowFl
   SDL_Rect display;
   if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &display)) height = std::clamp(display.h * 2 / 3, 240, 1440);
   const int width = widescreen ? height * 16 / 9 : height * 4 / 3;
+  LimitLibdecor();
   s_window = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                               (Inside() ? SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS : windowed ? 0 : SDL_WINDOW_FULLSCREEN) | flags);
   if (!s_window) return false;
