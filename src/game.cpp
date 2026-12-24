@@ -416,7 +416,11 @@ void Pace()
   }
   r.due += period;
   // Never faster than the others in the network, who can't follow
-  if (r.fast && !lan::Linked()) return;
+  if (r.fast && !lan::Linked())
+  {
+    r.due = now; // or it would wait for all that time at once when it finds one
+    return;
+  }
   // Held up for long: go on from here rather than hurry after it
   if (now > r.due + 4 * period) r.due = now;
   if (r.vsync) return;

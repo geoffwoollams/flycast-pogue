@@ -599,6 +599,22 @@ lan 'python3 -I tests/taker.py $((300 * slower)) > $work/taker & s=$!
 6 until %taken-1/met
 10 quit"; touch "$work/taken-2/left"; wait $p; kill $s; wait $s' &
 one_by_one
+# one that ran as fast as it could finds another, and doesn't stand still then
+lan 'one early-1 "$disc" <<< "fast on
+2500 mark %early-1/met
+2501 linked
+2502 colour green
+2503 mark %early-1/green
+2504 until %early-2/green
+2510 quit" & p=$!
+    for ((i = 0; i < 1200 * slower; i++)); do [ -e "$work/early-1/met" ] && break; sleep 0.1; done
+    one early-2 "$disc" <<< "fast on
+3 linked
+4 colour green
+5 mark %early-2/green
+6 until %early-1/green
+10 quit"; wait $p' &
+one_by_one
 # the end is as quick while a console is waited for, and with one there
 lan 'one waiting "$disc" <<< "fast on
 400 term"' &
@@ -647,7 +663,7 @@ one_by_one
 one_by_one
 fi
 wait
-for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 taken-1 taken-2 waiting ends-1 ends-2; do ended $name 0; done
+for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 taken-1 taken-2 early-1 early-2 waiting ends-1 ends-2; do ended $name 0; done
 ended crashes 139
 if command -v wg > /dev/null; then
     for name in vpn-1 vpn-2; do ended $name 0; sees $name/1 green; done
@@ -675,6 +691,7 @@ for n in 1 2 3; do sees three-$n/1 green; done
 for name in stays leaves follows own-1 own-2 far-1 far-2 near-1 near-2 three-1 three-2 three-3; do without $name "nothing from the console"; done
 log stays "state 1: not loaded while others are in the network"
 for n in 1 2 3; do [ "$(grep -c "another console" "$work/three-$n/data/log.txt")" = 2 ] && ok || bad "three-$n: not with both others"; done
+for name in early-1 early-2; do grep -q "any more" "$work/$name/data/log.txt" && bad "$name: lost the other" || ok; done
 read -r heard _ _ _ ports _ < "$work/taker"; [ "$heard" -gt 0 ] && [ "$ports" = 2 ] && ok || bad "taker: $heard greetings heard, of $ports ports"
 read -r sent _ heard _ _ believed _ < "$work/stranger"
 [ "$sent" -gt 1000 ] && [ "$heard" -gt 0 ] && [ "$believed" = 3 ] && ok || bad "strangers: $sent sent, $heard heard, $believed believed"
