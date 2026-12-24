@@ -41,7 +41,7 @@ class Console:
         try:
             while True:
                 data, at = self.socket.recvfrom(4096)
-                if len(data) == 48 and data[5] == 1:
+                if len(data) == 54 and data[5] == 1:
                     self.words[at[1]] = data[32:40]
                 elif len(data) > 18 and data[5] == 3:  # only who is believed gets any
                     self.believed = True
@@ -54,7 +54,8 @@ class Console:
 
     def greet(self, to):
         ip = 0x0A2F0200 + self.mac[5]
-        self.send(self.message(1) + heard[0][14:22] + self.mac + ip.to_bytes(4, "little") + bytes(range(8)) + self.words.get(to, bytes(8)), to)
+        self.send(self.message(1) + heard[0][14:22] + self.mac + ip.to_bytes(4, "little") + bytes(range(8)) + self.words.get(to, bytes(8))
+                  + socket.inet_aton("127.0.0.1") + to.to_bytes(2, "big"), to)
 
     def disturb(self, to):
         self.number = (self.number + random.choice((1, 1, 1, 0, 40, 5000))) % 65536

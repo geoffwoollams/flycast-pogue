@@ -25,7 +25,7 @@ using Bytes = std::vector<uint8_t>;
 using Mac = std::array<uint8_t, 6>;
 
 constexpr uint32_t MARK = 0x4C504344; // "DCPL"
-constexpr uint8_t VERSION = 2;
+constexpr uint8_t VERSION = 3;
 enum Kind : uint8_t { HELLO = 1, BYE = 2, FRAME = 3 };
 
 constexpr size_t SMALLEST = 14, LARGEST = 1518; // an Ethernet frame
@@ -329,7 +329,7 @@ void SayHello(const net::Address& to, uint64_t id, uint64_t back)
   net::Writer hello = Message(HELLO);
   hello.Put(s_name);
   for (const uint8_t byte : s_mac) hello.Put(byte);
-  hello.Put(s_ip).Put(id ? Word(to, id) : 0).Put(back);
+  hello.Put(s_ip).Put(id ? Word(to, id) : 0).Put(back).Put(to.sin_addr.s_addr).Put(to.sin_port);
   if (id) net::Send(to, hello.data);
   else net::SendToAll(hello.data);
 }
@@ -349,9 +349,13 @@ void GetHello(uint64_t id, const net::Address& from, net::Reader& reader)
   for (uint8_t& byte : mac) byte = reader.Get<uint8_t>();
   const uint32_t ip = reader.Get<uint32_t>();
   const uint64_t word = reader.Get<uint64_t>(), back = reader.Get<uint64_t>();
+  net::Address to{};
+  to.sin_addr.s_addr = reader.Get<uint32_t>(), to.sin_port = reader.Get<uint16_t>();
   if (!reader.Good() || name != s_name || (ip & MASK) != NETWORK || mac[0] & 1 || mac == ROUTER_MAC) return;
+  // One that was sent to another address is passed on by somebody else. (Further away a router may have changed the address)
+  if (word && net::Nearness(from) && (net::Nearness(to) != 2 || ntohs(to.sin_port) != net::Port())) return;
   auto peer = std::find_if(s_peers.begin(), s_peers.end(), [&](const Peer& p) { return p.id == id; });
-  if (back != Word(from, id))
+  if (!word || back != Word(from, id))
   {
     // It hasn't heard from here yet, at that address. (To all it says the same for ever, also to those it knows)
     if ((peer == s_peers.end() || word || !net::Same(peer->at, from)) && ++s_answers <= MOST_ANSWERS) SayHello(from, id, word);

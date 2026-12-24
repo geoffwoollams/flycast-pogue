@@ -70,6 +70,7 @@ void Close()
 }
 
 bool IsOpen() { return s_socket >= 0; }
+int Port() { return s_port; }
 
 void Send(const Address& to, const std::vector<uint8_t>& message)
 {

@@ -583,6 +583,22 @@ $stay
 305 until %hostile-$((3 - n))/stayed
 310 quit" & p="$p $!"; done; wait $p; kill $s; wait $s' &
 one_by_one
+# somebody passes on what each says to the other: one that has left is not there again
+lan 'python3 -I tests/taker.py $((300 * slower)) > $work/taker & s=$!
+    one taken-1 "$disc" <<< "fast on
+3 linked
+4 colour green
+5 mark %taken-1/met
+6 until %taken-2/left
+7 alone
+200 alone
+210 quit" & p=$!
+    one taken-2 "$disc" <<< "fast on
+3 linked
+4 colour green
+6 until %taken-1/met
+10 quit"; touch "$work/taken-2/left"; wait $p; kill $s; wait $s' &
+one_by_one
 # the end is as quick while a console is waited for, and with one there
 lan 'one waiting "$disc" <<< "fast on
 400 term"' &
@@ -631,7 +647,7 @@ one_by_one
 one_by_one
 fi
 wait
-for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 waiting ends-1 ends-2; do ended $name 0; done
+for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 taken-1 taken-2 waiting ends-1 ends-2; do ended $name 0; done
 ended crashes 139
 if command -v wg > /dev/null; then
     for name in vpn-1 vpn-2; do ended $name 0; sees $name/1 green; done
@@ -659,6 +675,7 @@ for n in 1 2 3; do sees three-$n/1 green; done
 for name in stays leaves follows own-1 own-2 far-1 far-2 near-1 near-2 three-1 three-2 three-3; do without $name "nothing from the console"; done
 log stays "state 1: not loaded while others are in the network"
 for n in 1 2 3; do [ "$(grep -c "another console" "$work/three-$n/data/log.txt")" = 2 ] && ok || bad "three-$n: not with both others"; done
+read -r heard _ _ _ ports _ < "$work/taker"; [ "$heard" -gt 0 ] && [ "$ports" = 2 ] && ok || bad "taker: $heard greetings heard, of $ports ports"
 read -r sent _ heard _ _ believed _ < "$work/stranger"
 [ "$sent" -gt 1000 ] && [ "$heard" -gt 0 ] && [ "$believed" = 3 ] && ok || bad "strangers: $sent sent, $heard heard, $believed believed"
 without off "network:"; without other "another console"
