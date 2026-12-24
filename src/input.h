@@ -1,0 +1,56 @@
+// Controllers and the keyboard as the console's controllers.
+#pragma once
+
+#include "common.h"
+
+#include <SDL3/SDL.h>
+#include <libretro.h>
+
+namespace pogue {
+
+// --player's DEVICE=N. Returns whether it makes sense
+bool AddPlayer(const std::string& value);
+// --only-players: devices that --player doesn't name aren't player 1's, but nobody's
+void OnlyPlayers();
+int PrintControllers();
+
+// What is held on all of the console's controllers in one frame
+struct Pads
+{
+  static constexpr int PORTS = 4;
+  struct
+  {
+    uint16_t buttons;
+    int16_t axes[4];
+  } port[PORTS];
+};
+
+namespace input {
+
+// How many players there are controllers for: as many as --player names, and at least one
+int Players();
+// Before SDL starts
+void Prepare();
+// The ports the console's own keyboard and mouse are in, or -1: then the player's keyboard is a controller
+void Open(int keyboard, int mouse);
+bool HasMouse();
+void Close();
+
+void Event(const SDL_Event& event);
+// Whether an event is this copy's: with --only-players those of other devices aren't, for the game or the menu.
+// The mouse and a touch screen belong to the keyboard
+bool Ours(const SDL_Event& event);
+bool HasKeyboard();
+// The menu has the input: nothing is held, and nothing shakes
+void LetGo();
+// The game has it again: the sticks are where they are
+void TakeUp();
+
+Pads Now();
+
+// For the core
+int16_t State(unsigned port, unsigned device, unsigned index, unsigned id);
+bool Rumble(unsigned port, retro_rumble_effect effect, uint16_t strength);
+
+} // namespace input
+} // namespace pogue

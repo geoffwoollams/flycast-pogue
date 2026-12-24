@@ -1,0 +1,88 @@
+The console's own number, which some games tell players apart by, came from the clock in seconds: two consoles that first
+started in the same second had the same one. And its settings are written beside the old ones, not over them, so that they are
+whole at any time.
+
+diff --git a/core/hw/flashrom/flashrom.cpp b/core/hw/flashrom/flashrom.cpp
+index d27391b..5941cb6 100644
+--- a/core/hw/flashrom/flashrom.cpp
++++ b/core/hw/flashrom/flashrom.cpp
+@@ -42,15 +42,21 @@ void MemChip::Load(const u8 *data, size_t size)
+ 
+ void WritableChip::Save(const std::string& file)
+ {
+-	FILE *f = nowide::fopen(file.c_str(), "wb");
++	// Beside the old one, which stays until this one is whole
++	const std::string draft = file + ".new";
++	FILE *f = nowide::fopen(draft.c_str(), "wb");
+ 	if (f == nullptr)
+ 	{
+ 		ERROR_LOG(FLASHROM, "Cannot save flash/nvmem to file '%s'", file.c_str());
+ 		return;
+ 	}
+-	if (std::fwrite(data + write_protect_size, 1, size - write_protect_size, f) != size - write_protect_size)
++	bool written = std::fwrite(data + write_protect_size, 1, size - write_protect_size, f) == size - write_protect_size;
++	written = std::fclose(f) == 0 && written;
++	if (!written || std::rename(draft.c_str(), file.c_str()) != 0)
++	{
+ 		ERROR_LOG(FLASHROM, "Failed or truncated write to flash file '%s'", file.c_str());
+-	std::fclose(f);
++		nowide::remove(draft.c_str());
++	}
+ }
+ 
+ bool MemChip::Load(const std::string &prefix, const std::string &names_ro, const std::string &title)
+diff --git a/core/hw/flashrom/nvmem.cpp b/core/hw/flashrom/nvmem.cpp
+index ee522b8..7fb2d62 100644
+--- a/core/hw/flashrom/nvmem.cpp
++++ b/core/hw/flashrom/nvmem.cpp
+@@ -24,6 +24,8 @@
+ #include "oslib/oslib.h"
+ #include "oslib/resources.h"
+ 
++#include <random>
++
+ extern bool bios_loaded;
+ 
+ namespace nvmem
+@@ -80,7 +82,7 @@ static void add_isp_to_nvmem(DCFlashChip *flash, const char *username)
+ 		isp1._unknown[3] = 1;
+ 		memcpy(isp1.sega, "SEGA", 4);
+ 		if (username == nullptr || username[0] == '\0')
+-			strcpy(isp1.username, "flycast1");
++			strcpy(isp1.username, "player1");
+ 		else
+ 			strncpy(isp1.username, username, sizeof(isp1.username) - 1);
+ 		strcpy(isp1.password, "password");
+@@ -91,7 +93,7 @@ static void add_isp_to_nvmem(DCFlashChip *flash, const char *username)
+ 		memset(block, 0, sizeof(block));
+ 		flash->WriteBlock(FLASH_PT_USER, FLASH_USER_ISP1 + 1, block);
+ 		flash->WriteBlock(FLASH_PT_USER, FLASH_USER_ISP1 + 2, block);
+-		strcpy((char *)block + 2, "flycast@gmail.com");
++		strcpy((char *)block + 2, "player@localhost");
+ 		flash->WriteBlock(FLASH_PT_USER, FLASH_USER_ISP1 + 3, block);
+ 		memset(block, 0, sizeof(block));
+ 		flash->WriteBlock(FLASH_PT_USER, FLASH_USER_ISP1 + 4, block);
+@@ -101,7 +103,7 @@ static void add_isp_to_nvmem(DCFlashChip *flash, const char *username)
+ 		flash_isp2_block isp2{};
+ 		memcpy(isp2.sega, "SEGA", 4);
+ 		if (username == nullptr || username[0] == '\0')
+-			strcpy(isp2.username, "flycast2");
++			strcpy(isp2.username, "player2");
+ 		else
+ 			strncpy(isp2.username, username, sizeof(isp2.username) - 1);
+ 		strcpy(isp2.password, "password");
+@@ -199,11 +201,12 @@ static void fixUpDCFlash()
+ 	u8 *console_id = &sys_nvmem->data[0x1A058];
+ 	if (!memcmp(console_id, "\377\377\377\377\377\377", 6))
+ 	{
+-		srand(now);
++		// Not from the clock: two consoles started in the same second would be the same one
++		std::random_device random;
+ 		u8 sum = 0;
+ 		for (int i = 0; i < 6; i++)
+ 		{
+-			console_id[i] = rand();
++			console_id[i] = random();
+ 			console_id[i + 0xA0] = console_id[i];	// copy at 1A0F8
+ 			sum += console_id[i];
+ 		}

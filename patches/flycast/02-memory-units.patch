@@ -1,0 +1,36 @@
+The memory units' contents come from the host and are written by it. Flycast writes each block into the file as the game does:
+a program that ends in the middle leaves half a save, and a state loaded later puts the units back to what they were then.
+
+diff --git a/core/hw/maple/maple_devs.cpp b/core/hw/maple/maple_devs.cpp
+index 9402444..2b8eb82 100755
+--- a/core/hw/maple/maple_devs.cpp
++++ b/core/hw/maple/maple_devs.cpp
+@@ -347,6 +347,12 @@ u8 vmu_default[] = {
+ 		0x77,0x19,0x06,0xef,
+ };
+ 
++#ifdef LIBRETRO
++// The host keeps what is on the memory units: it is asked for that here, and finds what a game writes with getData.
++// False: this one is new
++bool (*loadVmu)(u32 bus, u32 port, u8 *data, size_t size);
++#endif
++
+ struct maple_sega_vmu: maple_base
+ {
+ 	FILE *file = nullptr;
+@@ -433,6 +439,15 @@ struct maple_sega_vmu: maple_base
+ 		memset(flash_data, 0, sizeof(flash_data));
+ 		memset(lcd_data, 0, sizeof(lcd_data));
+ 
++#ifdef LIBRETRO
++		if (loadVmu != nullptr)
++		{
++			if (!loadVmu(bus_id, bus_port, flash_data, sizeof(flash_data)))
++				initializeVmu();
++			fullSaveNeeded = false;
++			return;
++		}
++#endif
+         // Load existing vmu file if found
+         std::string rpath = hostfs::getVmuPath(logical_port, false);
+         // this might be a storage url

@@ -1,0 +1,122 @@
+What a disc image is comes from its contents. Flycast went by the end of its name, and libchdr's by the last three letters
+however they are written: GAME.CHD didn't start.
+
+diff --git a/core/imgread/cdi.cpp b/core/imgread/cdi.cpp
+index b79bab3..708e0db 100644
+--- a/core/imgread/cdi.cpp
++++ b/core/imgread/cdi.cpp
+@@ -6,7 +6,7 @@
+ 
+ Disc* cdi_parse(const char* file, std::vector<u8> *digest)
+ {
+-	if (get_file_extension(file) != "cdi")
++	if (discFormat(file) != "cdi")
+ 		return nullptr;
+ 
+ 	hostfs::File *fsource = hostfs::storage().openFile(file, "rb");
+diff --git a/core/imgread/chd.cpp b/core/imgread/chd.cpp
+index 0c7f382..19132cd 100644
+--- a/core/imgread/chd.cpp
++++ b/core/imgread/chd.cpp
+@@ -126,6 +126,8 @@ void CHDDisc::tryOpen(const char* file)
+ 	const chd_header* head = chd_get_header(chd);
+ 
+ 	hunkbytes = head->hunkbytes;
++	if (hunkbytes == 0 || hunkbytes > 64_MB)
++		throw FlycastException("Invalid CHD file");
+ 	hunk_mem = new u8[hunkbytes];
+ 	old_hunk=0xFFFFFFF;
+ 
+@@ -247,13 +249,8 @@ void CHDDisc::tryOpen(const char* file)
+ 
+ Disc* chd_parse(const char* file, std::vector<u8> *digest)
+ {
+-#ifdef LIBRETRO
+-	if (!strstr(&file[strlen(file) - 3], "chd"))
++	if (discFormat(file) != "chd")
+ 		return nullptr;
+-#else
+-	if (get_file_extension(file) != "chd")
+-		return nullptr;
+-#endif
+ 
+ 	CHDDisc* rv = new CHDDisc();
+ 
+diff --git a/core/imgread/common.cpp b/core/imgread/common.cpp
+index 193c9ef..0f6b0b6 100644
+--- a/core/imgread/common.cpp
++++ b/core/imgread/common.cpp
+@@ -84,6 +84,34 @@ static bool convertSector(u8* in_buff , u8* out_buff , int from , int to,int sec
+ 	return true;
+ }
+ 
++std::string discFormat(const std::string& path)
++{
++	std::unique_ptr<hostfs::File> file(hostfs::storage().openFile(path, "rb"));
++	if (file == nullptr)
++		throw FlycastException("Cannot open " + path);
++	char start[4096];
++	const size_t length = file->read(start, 1, sizeof(start));
++	if (length >= 8 && !memcmp(start, "MComprHD", 8))
++		return "chd";
++	const std::string text(start, length);
++	if (text.find('\0') == text.npos)
++	{
++		// A cue sheet has words, a .gdi only the number of tracks and a line of numbers with a name for each
++		if (text.find("FILE") != text.npos && text.find("TRACK") != text.npos)
++			return "cue";
++		int tracks, track, start, type, size;
++		if (sscanf(text.c_str(), "%d %d %d %d %d", &tracks, &track, &start, &type, &size) == 5 && tracks > 0 && tracks < 100)
++			return "gdi";
++	}
++	// This one is described at its end
++	u32 end[2];
++	const size_t size = hostfs::storage().getFileInfo(path).size;
++	if (size > sizeof(end) && file->seek(size - sizeof(end), SEEK_SET) == 0 && file->read(end, sizeof(end), 1) == 1
++			&& end[0] >= 0x80000004 && end[0] <= 0x80000006 && end[1] != 0 && end[1] < size)
++		return "cdi";
++	return {};
++}
++
+ Disc* OpenDisc(const std::string& path, std::vector<u8> *digest)
+ {
+ 	for (auto driver : drivers)
+diff --git a/core/imgread/common.h b/core/imgread/common.h
+index 23810cf..96a5030 100644
+--- a/core/imgread/common.h
++++ b/core/imgread/common.h
+@@ -212,6 +212,8 @@ private:
+ };
+ 
+ Disc* OpenDisc(const std::string& path, std::vector<u8> *digest = nullptr);
++// "chd", "cdi", "gdi" or "cue", from what is in the file; empty: none of them
++std::string discFormat(const std::string& path);
+ 
+ struct RawTrackFile : TrackFile
+ {
+diff --git a/core/imgread/cue.cpp b/core/imgread/cue.cpp
+index b0b764f..40d6fea 100644
+--- a/core/imgread/cue.cpp
++++ b/core/imgread/cue.cpp
+@@ -46,7 +46,7 @@ static u32 getSectorSize(const std::string& type) {
+ 
+ Disc* cue_parse(const char* file, std::vector<u8> *digest)
+ {
+-	if (get_file_extension(file) != "cue")
++	if (discFormat(file) != "cue")
+ 		return nullptr;
+ 
+ 	hostfs::File *fsource = hostfs::storage().openFile(file, "rb");
+diff --git a/core/imgread/gdi.cpp b/core/imgread/gdi.cpp
+index 7201a48..ae69106 100644
+--- a/core/imgread/gdi.cpp
++++ b/core/imgread/gdi.cpp
+@@ -154,7 +154,7 @@ static Disc* load_gdi(const char* file, std::vector<u8> *digest)
+ 
+ Disc* gdi_parse(const char* file, std::vector<u8> *digest)
+ {
+-	if (get_file_extension(file) != "gdi")
++	if (discFormat(file) != "gdi")
+ 		return nullptr;
+ 
+ 	return load_gdi(file, digest);

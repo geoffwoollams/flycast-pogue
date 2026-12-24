@@ -1,0 +1,70 @@
+Mistakes in the libretro front: the right shift key was never let go of, a port was looked up before it was known to be one, an
+empty line in a playlist was read before its start, a state that couldn't be loaded left the console stopped, and long messages
+were written past the end of their place. The broadband adapter was left out for good if a controller was there before the game.
+
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index a4444c9..f3290bc 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -1246,8 +1246,9 @@ static void update_variables(bool first_startup)
+ 			setAVInfo(avinfo);
+ 			environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avinfo);
+ 		}
+-		// must *not* be changed once a game is started
+-		config::EmulateBBA.override(emulateBba);
++		// must *not* be changed once a game is started, and is not known before
++		if (!game_data.empty())
++			config::EmulateBBA.override(emulateBba);
+ 		dreampotato::update();
+ 	}
+ }
+@@ -2532,6 +2533,9 @@ bool retro_unserialize(const void * data, size_t size)
+ 		return true;
+ 	} catch (const Deserializer::Exception& e) {
+ 		ERROR_LOG(SAVESTATE, "Loading state failed: %s", e.what());
++		// The front end may have another one to load
++		if (!first_run)
++			emu.start();
+ 		return false;
+ 	}
+ }
+@@ -2594,7 +2598,7 @@ unsigned retro_get_region()
+ // Controller
+ void retro_set_controller_port_device(unsigned in_port, unsigned device)
+ {
+-	if (device_type[in_port] != (int)device && in_port < MAPLE_PORTS)
++	if (in_port < MAPLE_PORTS && device_type[in_port] != (int)device)
+ 	{
+ 		devices_need_refresh = true;
+ 		device_type[in_port] = device;
+@@ -3635,7 +3639,7 @@ static void retro_keyboard_event(bool down, unsigned keycode, uint32_t character
+ 	if ((key_modifiers & RETROKMOD_SHIFT) == 0)
+ 	{
+ 		release_key(kb_map[RETROK_LSHIFT]);
+-		release_key(kb_map[RETROK_LSHIFT]);
++		release_key(kb_map[RETROK_RSHIFT]);
+ 	}
+ 	if ((key_modifiers & RETROKMOD_CTRL) == 0)
+ 	{
+@@ -3677,10 +3681,9 @@ void fatal_error(const char* text, ...)
+ 		va_list args;
+ 		char temp[2048];
+ 		va_start(args, text);
+-		vsprintf(temp, text, args);
++		vsnprintf(temp, sizeof(temp), text, args);
+ 		va_end(args);
+-		strcat(temp, "\n");
+-		log_cb(RETRO_LOG_ERROR, temp);
++		log_cb(RETRO_LOG_ERROR, "%s\n", temp);
+ 	}
+ }
+ 
+@@ -3892,7 +3895,7 @@ static bool read_m3u(const char *file)
+ 		if (line[0] == '"')
+ 			memmove(line, line + 1, strlen(line));
+ 
+-		if (line[strlen(line) - 1] == '"')
++		if (line[0] != '\0' && line[strlen(line) - 1] == '"')
+ 			line[strlen(line) - 1]  = '\0';
+ 
+ 		if (line[0] != '\0')

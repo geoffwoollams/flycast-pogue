@@ -1,0 +1,137 @@
+# Whose source is in upstream/, which is built from as it is, with patches/ over a copy of flycast's: a name, where from, and
+# the commit. Under each is what was left out of it, in .gitignore's way of writing: what isn't built. .git* is left out of
+# all of them, as those files would steer this repository's git.
+# scripts/update-source.sh writes the folder from this file, and the commits here.
+flycast https://github.com/flyinghead/flycast.git 5aa091fde632fb332c8d8c34e280d62dc951954c
+    # the parts for a Dreamcast, and what its libretro plugin needs around them: no arcade boards, menus, online services,
+    # lists of cheats, programs for other systems, nor parts of others already built
+    /*
+    !/LICENSE
+    !/README.md
+    !/core/
+    /core/*
+    !/core/*.h
+    !/core/emulator.cpp
+    !/core/serialize.cpp
+    !/core/stdclass.cpp
+    !/core/achievements/
+    /core/achievements/*
+    !/core/achievements/achievements.h
+    !/core/audio/
+    /core/audio/*
+    !/core/audio/audiostream.h
+    !/core/cfg/
+    /core/cfg/*.cpp
+    !/core/debug/
+    /core/debug/*.cpp
+    !/core/hw/
+    /core/hw/aica/dsp_interp.cpp
+    /core/hw/naomi/*.cpp
+    /core/hw/naomi/naomi_roms*.h
+    /core/hw/maple/maple_jvs.cpp
+    /core/hw/**/*_arm32.cpp
+    /core/hw/**/*_x86.cpp
+    !/core/imgread/
+    /core/imgread/cdio.cpp
+    !/core/input/
+    /core/input/*.cpp
+    !/core/linux/
+    !/core/log/
+    /core/log/*.cpp
+    !/core/network/
+    /core/network/*.cpp
+    /core/network/ifaddrs.c
+    !/core/network/output.cpp
+    !/core/oslib/
+    /core/oslib/*.cpp
+    !/core/oslib/directory.cpp
+    !/core/oslib/storage.cpp
+    !/core/profiler/
+    /core/profiler/*.cpp
+    !/core/rec-ARM64/
+    !/core/rec-x64/
+    !/core/reios/
+    /core/reios/descrambl.cpp
+    !/core/rend/
+    /core/rend/dx9/
+    /core/rend/dx11/
+    /core/rend/vulkan/
+    !/core/util/
+    /core/util/*
+    !/core/util/tsqueue.h
+    !/core/util/worker_thread.h
+    !/core/ui/
+    /core/ui/*
+    !/core/ui/*.h
+    !/core/wsi/
+    /core/wsi/*.cpp
+    !/core/wsi/context.cpp
+    !/core/wsi/gl_context.cpp
+    !/core/deps/
+    /core/deps/*
+    !/core/deps/chdpsr/
+    !/core/deps/glm/
+    /core/deps/glm/*
+    !/core/deps/glm/copying.txt
+    !/core/deps/glm/glm/
+    !/core/deps/libelf/
+    !/core/deps/libretro-common/
+    !/core/deps/nowide/
+    /core/deps/nowide/*
+    !/core/deps/nowide/LICENSE
+    !/core/deps/nowide/include/
+    !/core/deps/stb/
+    !/core/deps/vixl/
+    /core/deps/vixl/aarch32/
+    !/core/deps/xbrz/
+    !/core/deps/xxHash/
+    /core/deps/xxHash/*
+    !/core/deps/xxHash/LICENSE
+    !/core/deps/xxHash/xxhash.*
+    !/fonts/
+    /fonts/*
+    !/fonts/biosfont.*
+    !/fonts/fontutil.*
+    !/shell/
+    /shell/*
+    !/shell/libretro/
+    /shell/libretro/*.mm
+    /shell/libretro/libretro_core_options_intl.h
+    CMakeLists.txt
+flycast/core/deps/libchdr https://github.com/flyinghead/libchdr.git 5f82799f2c8cad1e9cd26d39a0f8d36369a5534b
+    /tests/
+    /deps/zlib-1.3.1/*/
+    /deps/zlib-1.3.1/*.pdf
+    /deps/zstd-1.5.6/*/
+    !/deps/zstd-1.5.6/lib/
+    !/deps/zstd-1.5.6/build/
+    /deps/zstd-1.5.6/build/*
+    !/deps/zstd-1.5.6/build/cmake/
+flycast/core/deps/xbyak https://github.com/herumi/xbyak.git 0d67fd1530016b7c56f3cd74b3fca920f4c3e2b4
+    /*
+    !/COPYRIGHT
+    !/xbyak/
+SDL3 https://github.com/libsdl-org/SDL.git 147a8ee32dbf9ac02f3794964490687b6bbda1bc
+    /*.md
+    !/README.md
+    !/CREDITS.md
+    /VisualC/
+    /VisualC-GDK/
+    /Xcode/
+    /android-project/
+    /docs/
+    /examples/
+    /test/
+    /src/hidapi/documentation/
+    /src/hidapi/testgui/
+pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git 2240568775fd846048b4ee873a9d3128fc6dd491
+    # not built
+    /demo/
+    /docker/
+    /docs/
+    /scripts/
+    /tests/
+# The crates pogue-overlay's core/Cargo.lock names, as cargo vendor writes them. Each has its licence with it
+crates https://crates.io pogue-overlay/core/Cargo.lock
+    # tests
+    /zlib-rs-*/src/deflate/test-data/

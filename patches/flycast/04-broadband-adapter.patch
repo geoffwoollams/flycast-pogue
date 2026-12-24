@@ -1,0 +1,49 @@
+Each console's broadband adapter has an address of its own, in place of the same one everywhere. What a game sends to, or gets
+from, the end of the adapter's memory goes on at its beginning, as in the adapter, and no longer past it.
+
+diff --git a/core/hw/bba/bba.cpp b/core/hw/bba/bba.cpp
+index 2b1b49d..e608c7f 100644
+--- a/core/hw/bba/bba.cpp
++++ b/core/hw/bba/bba.cpp
+@@ -66,7 +66,9 @@ void pci_set_irq(PCIDevice *pci_dev, int level)
+ 
+ void bba_Init()
+ {
+-	NICConf nicConf = { 0xc, 0xa, 0xf, 0xe, 0, 0 };
++	// Each console has an address of its own
++	NICConf nicConf{};
++	net::modbba::macAddress((u8 *)&nicConf);
+ 	rtl8139device = rtl8139_init(&nicConf);
+ 	pci_rtl8139_realize(PCI_DEVICE(rtl8139device));
+ 
+@@ -224,12 +226,15 @@ int bba_recv_frame(const u8 *data, u32 len)
+ 
+ void pci_dma_read(PCIDevice *dev, dma_addr_t addr, void *buf, dma_addr_t len)
+ {
+-	memcpy(buf, &GAPS_ram[addr & GAPSPCI_RAM_MASK], len);
++	// The adapter's memory begins again after its end, however long what a game sends is
++	for (dma_addr_t i = 0; i < len; i++)
++		((u8 *)buf)[i] = GAPS_ram[(addr + i) & GAPSPCI_RAM_MASK];
+ }
+ 
+ void pci_dma_write(PCIDevice *dev, dma_addr_t addr, const void *buf, dma_addr_t len)
+ {
+-	memcpy(&GAPS_ram[addr & GAPSPCI_RAM_MASK], buf, len);
++	for (dma_addr_t i = 0; i < len; i++)
++		GAPS_ram[(addr + i) & GAPSPCI_RAM_MASK] = ((const u8 *)buf)[i];
+ }
+ 
+ void bba_Serialize(Serializer& ser)
+diff --git a/core/network/netservice.h b/core/network/netservice.h
+index a9adb91..28e0712 100644
+--- a/core/network/netservice.h
++++ b/core/network/netservice.h
+@@ -30,6 +30,8 @@ int readModem();
+ int modemAvailable();
+ 
+ void receiveEthFrame(const u8 *frame, u32 size);
++// The console's own, six bytes
++void macAddress(u8 *address);
+ 
+ class Service
+ {

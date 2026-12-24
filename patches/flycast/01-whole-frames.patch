@@ -1,0 +1,35 @@
+Without a thread of its own for the console, retro_run returned as soon as a picture was shown: a game with 30 pictures a
+second ran for two frames then, one with none for three. It is one frame now, so that whoever calls it can keep time.
+
+diff --git a/core/emulator.cpp b/core/emulator.cpp
+index e913f61..b3adce1 100644
+--- a/core/emulator.cpp
++++ b/core/emulator.cpp
+@@ -1085,6 +1085,14 @@ void Emulator::vblank()
+ {
+ 	EventManager::event(Event::VBlank);
+ 	runner.execTasks();
++#ifdef LIBRETRO
++	if (!config::ThreadedRendering)
++	{
++		// retro_run is one frame of the console, whether or not the game drew a new picture in it
++		getSh4Executor()->Stop();
++		return;
++	}
++#endif
+ 	// Time out if a frame hasn't been rendered for 50 ms
+ 	if (sh4_sched_now64() - startTime <= 50_sh4ms)
+ 		return;
+diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
+index aabca22..86c3f8e 100644
+--- a/core/hw/pvr/Renderer_if.cpp
++++ b/core/hw/pvr/Renderer_if.cpp
+@@ -266,8 +266,6 @@ private:
+ 		if (renderer->Present())
+ 		{
+ 			presented = true;
+-			if (!config::ThreadedRendering && !ggpo::active())
+-				emu.getSh4Executor()->Stop();
+ #ifdef LIBRETRO
+ 			retro_rend_present();
+ #endif
