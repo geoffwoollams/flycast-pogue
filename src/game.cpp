@@ -415,7 +415,8 @@ void Pace()
     r.due = now;
   }
   r.due += period;
-  if (r.fast) return;
+  // Never faster than the others in the network, who can't follow
+  if (r.fast && !lan::Linked()) return;
   // Held up for long: go on from here rather than hurry after it
   if (now > r.due + 4 * period) r.due = now;
   if (r.vsync) return;
@@ -691,9 +692,12 @@ int Play(const Launch& launch)
   for (const fs::path& folder : {core_folder / "dc", states_folder, cards_folder}) fs::create_directories(folder, error);
   if (error || access(core_folder.c_str(), W_OK) || access(states_folder.c_str(), W_OK) || access(cards_folder.c_str(), W_OK))
     return Fail("data-folder", "can't write to " + data.string());
+  const uint64_t asked = SDL_GetTicks();
   if (!cards::Lock(cards_folder)) return Fail("already-running", "the game is running already");
+  const int waited = int(SDL_GetTicks() - asked);
   StartLog(graphics::AnotherTry());
   Log("flycast-pogue %s", FLYCAST_POGUE_VERSION);
+  if (waited > 10) Log("the game was still ending: waited %d ms for it", waited);
   const std::string& bios = launch.bios.empty() ? Get("bios") : launch.bios;
   if (!PlaceBios(bios, core_folder)) return Fail("bad-bios", "not a Dreamcast BIOS: " + bios);
   if (bios.empty() && r.game.discs[0].needs_bios)

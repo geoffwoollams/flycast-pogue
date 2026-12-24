@@ -5,8 +5,11 @@
 
 namespace pogue::cards {
 
-// The folder they are in, for this program alone: false if another one has it
+// The folder they are in, for this program alone: false if another one has it. One that is ending may still write what was
+// saved last, and is waited for
 bool Lock(const fs::path& folder);
+// This program is ending: another start waits for it, rather than say that the game is running. For signal handlers too
+void Ending();
 // Reads the files, before the game is loaded. False if there is one that can't be read or put aside
 bool Open(int ports);
 // For the core: what is on the unit it plugs in

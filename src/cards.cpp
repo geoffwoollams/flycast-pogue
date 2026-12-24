@@ -12,9 +12,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <future>
+#include <thread>
 
 namespace pogue::cards {
 
@@ -22,6 +25,7 @@ namespace {
 
 constexpr int PORTS = 4;
 constexpr int QUIET = 30; // frames without a write: the game is done, half a second after
+constexpr int LONGEST_END = 30'000; // milliseconds: a slow disk has that long to take what an ending game writes
 constexpr size_t SIZE = 128 * 1024, ROOT = 255 * 512;
 using Data = std::array<uint8_t, SIZE>;
 
@@ -81,7 +85,23 @@ bool Lock(const fs::path& folder)
   s_folder = folder;
   // Held until the program ends
   s_lock = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  return s_lock >= 0 && flock(s_lock, LOCK_EX | LOCK_NB) == 0;
+  if (s_lock < 0) return false;
+  // Alone it is a game that runs; shared, one that ends
+  for (int waited = 0; flock(s_lock, LOCK_EX | LOCK_NB); waited += 20)
+  {
+    if (errno != EWOULDBLOCK || waited >= LONGEST_END || flock(s_lock, LOCK_SH | LOCK_NB)) return false;
+    if (!waited) Log("the game is still ending: waiting for it");
+    flock(s_lock, LOCK_UN);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return true;
+}
+
+void Ending()
+{
+  const int error = errno;
+  if (s_lock >= 0) flock(s_lock, LOCK_SH | LOCK_NB);
+  errno = error;
 }
 
 int LockFile() { return s_lock; }
