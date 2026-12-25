@@ -158,6 +158,12 @@ for f in flat/Flat.gdi "sheet/Sheet (Japan).cue" packed.chd whole.chd home.cdi; 
 301 quit"
     red "kind-${f##*.}-${f%%/*}/1"
 done
+# a game that asks for more than there is: green, if nothing but its own memory came to harm
+play asks "$work/discs/asks/Asks.gdi" 0 <<< "fast on
+300 shot @1.png
+301 quit"
+read -r red green blue <<< "$(colour "$work/asks/1.png" 2> /dev/null)"
+[ "${green:-0}" -gt 200 ] && [ "$red" -lt 60 ] && [ "$blue" -lt 60 ] && ok || bad "asks/1 is $red $green $blue: a black square in build/tests/asks/1.png for each that went well"
 # one whose program is too short to start: the console switches off, and nothing crashes
 play small "$work/discs/small/Small.gdi" 0 <<< "600 quit"
 log small "Boot file too small"; log small "the console is off"

@@ -1,0 +1,116 @@
+What a game asks of the drive and the settings' memory stays inside of them.
+
+diff --git a/core/hw/gdrom/gdromv3.cpp b/core/hw/gdrom/gdromv3.cpp
+index 4021a25..3463ef9 100644
+--- a/core/hw/gdrom/gdromv3.cpp
++++ b/core/hw/gdrom/gdromv3.cpp
+@@ -739,7 +739,12 @@ static void gd_process_spi_cmd()
+ 		GD_HardwareInfo._res2[1] = 0;
+ 		GD_HardwareInfo.read_flags &= 0x39;
+ 		printf_spicmd("SPI_REQ_MODE cd-rom speed %d flags %x retry %x", GD_HardwareInfo.speed, GD_HardwareInfo.read_flags, GD_HardwareInfo.read_retry);
+-		gd_spi_pio_end((u8*)&GD_HardwareInfo + packet_cmd.data_8[2], packet_cmd.data_8[4]);
++		{
++			// Zeros after the end, as games can ask for more
++			u8 info[512] {};
++			memcpy(info, &GD_HardwareInfo, sizeof(GD_HardwareInfo));
++			gd_spi_pio_end(&info[packet_cmd.data_8[2]], packet_cmd.data_8[4]);
++		}
+ 		break;
+ 
+ 		/////////////////////////////////////////////////
+@@ -826,7 +831,7 @@ static void gd_process_spi_cmd()
+ 	case SPI_SET_MODE:
+ 		{
+ 			printf_spicmd("SPI_SET_MODE");
+-			u32 Offset = packet_cmd.data_8[2];
++			u32 Offset = std::min((u32)packet_cmd.data_8[2], 10u);
+ 			u32 Count = std::min((u32)packet_cmd.data_8[4], 10 - Offset);	// limit to writable area
+ 			set_mode_offset=Offset;
+ 			gd_spi_pio_read_end(Count,gds_process_set_mode);
+@@ -840,7 +845,7 @@ static void gd_process_spi_cmd()
+ 			printf_spicmd("SPI_REQ_STAT: status %d fmt %d fad %d", SecNumber.Status, SecNumber.DiscFormat, curFad);
+ 			u32 elapsed;
+ 			u32 tracknum = libGDR_GetTrackNumber(curFad, elapsed);
+-			u8 stat[10];
++			u8 stat[512] {}; // more may be asked for than there is
+ 
+ 			//0  0   0   0   0   STATUS
+ 			stat[0] = SecNumber.Status;   //low nibble
+@@ -865,8 +870,6 @@ static void gd_process_spi_cmd()
+ 			//9 0   0   0   0   0   0   0   0
+ 			stat[9] = 0;
+ 
+-			
+-			verify(packet_cmd.data_8[2] + packet_cmd.data_8[4] < 11);
+ 			gd_spi_pio_end(&stat[packet_cmd.data_8[2]], packet_cmd.data_8[4]);
+ 		}
+ 		break;
+@@ -874,7 +877,7 @@ static void gd_process_spi_cmd()
+ 	case SPI_REQ_ERROR:
+ 		{
+ 			printf_spicmd("SPI_REQ_ERROR");
+-			u8 resp[10];
++			u8 resp[256] {};
+ 			resp[0]=0xF0;
+ 			resp[1]=0;
+ 			resp[2]=sns_key;//sense
+@@ -895,7 +898,7 @@ static void gd_process_spi_cmd()
+ 		{
+ 			printf_spicmd("SPI_REQ_SES: status %d", SecNumber.Status);
+ 
+-			u8 ses_inf[6];
++			u8 ses_inf[256] {};
+ 			libGDR_GetSessionInfo(ses_inf,packet_cmd.data_8[2]);
+ 			ses_inf[0]=SecNumber.Status;
+ 			gd_spi_pio_end((u8*)&ses_inf[0],packet_cmd.data_8[4]);
+diff --git a/core/reios/gdrom_hle.cpp b/core/reios/gdrom_hle.cpp
+index 2526889..aabcddf 100644
+--- a/core/reios/gdrom_hle.cpp
++++ b/core/reios/gdrom_hle.cpp
+@@ -187,7 +187,7 @@ static void readSectors(u32 addr, u32 sector, u32 count, bool virtualAddr)
+ 	gd_hle_state.cur_sector = sector + count - 1;
+ 	if (!virtualAddr || !mmu_enabled())
+ 	{
+-		u8 * pDst = GetMemPtr(addr, 0);
++		u8 * pDst = count <= RAM_SIZE / 2048 ? GetMemPtr(addr, count * 2048) : nullptr;
+ 
+ 		if (pDst != NULL)
+ 		{
+@@ -287,9 +287,9 @@ static void GDCC_HLE_GETSCD()
+ 	}
+ 	if (cdda.status == cdda_t::Playing)
+ 		gd_hle_state.cur_sector = cdda.CurrAddr.FAD;
+-	u8 scd[100];
++	u8 scd[100] {};
+ 	gd_get_subcode(format, gd_hle_state.cur_sector, scd);
+-	verify(scd[3] == size);
++	size = std::min<u32>(size, scd[3]);
+ 
+ 	if (!mmu_enabled() && GetMemPtr(dest, size) != NULL)
+ 		memcpy(GetMemPtr(dest, size), scd, size);
+diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
+index 0ecde79..cf0a0ac 100644
+--- a/core/reios/reios.cpp
++++ b/core/reios/reios.cpp
+@@ -279,6 +283,10 @@ static void reios_sys_flashrom() {
+ 				u32 size = p_sh4rcb->cntx.r[6];
+ 
+ 				debugf("reios_sys_flashrom: FLASHROM_READ offs %x dest %08x size %x", offset, dest, size);
++				if (size > flashrom->size) {
++					p_sh4rcb->cntx.r[0] = -1;
++					break;
++				}
+ 				for (u32 i = 0; i < size; i++)
+ 					WriteMem8(dest++, flashrom->Read8(offset + i));
+ 
+@@ -303,6 +311,10 @@ static void reios_sys_flashrom() {
+ 
+ 				debugf("reios_sys_flashrom: FLASHROM_WRITE offs %x src %08x size %x", offs, src, size);
+ 
++				if (offs > flashrom->size || size > flashrom->size - offs) {
++					p_sh4rcb->cntx.r[0] = -1;
++					break;
++				}
+ 				for (u32 i = 0; i < size; i++)
+ 					flashrom->data[offs + i] &= ReadMem8(src + i);
+ 

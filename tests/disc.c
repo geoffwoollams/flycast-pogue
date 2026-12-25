@@ -238,6 +238,79 @@ static void network(void)
   }
 }
 
+// ---- what no game should ask for: the console stays whole
+
+typedef int call(u32 r4, u32 r5, u32 r6, u32 r7);
+#define DRIVE8(at) (*(volatile u8*)(0xA05F7000 + (at)))
+#define DRIVE16(at) (*(volatile u16*)(0xA05F7000 + (at)))
+
+static int drive(int command, int offset, int size) // how many bytes it gives or waits for, which are then in `frame`
+{
+  const u16 packet[6] = {(u16)command, (u16)offset, (u16)size, 0, 0, 0};
+  DRIVE8(0x9C) = 0xA0;
+  while ((DRIVE8(0x18) & 0x88) != 8) {}
+  for (int i = 0; i < 6; ++i) DRIVE16(0x80) = packet[i];
+  while (DRIVE8(0x18) & 0x80) {}
+  if (!(DRIVE8(0x18) & 8)) return 0;
+  const int count = DRIVE8(0x90) | DRIVE8(0x94) << 8;
+  for (int i = 0; i < count / 2; ++i)
+    if (command == 0x12) DRIVE16(0x80) = 0;
+    else
+    {
+      const u16 both = DRIVE16(0x80);
+      frame[2 * i] = (u8)both, frame[2 * i + 1] = (u8)(both >> 8);
+    }
+  return count;
+}
+
+static int zeros(int from, int to)
+{
+  while (from < to) if (frame[from++]) return 0;
+  return 1;
+}
+
+static void asks_too_much(void)
+{
+  call* const flash = *(call**)0x8C0000B8;
+  call* const discs = *(call**)0x8C0000BC;
+  static const u32 ones = 0xFFFFFFFF;
+  int right = 0;
+  // the settings' memory is 128 KB
+  right |= (flash(0x10000, (u32)&ones, 4, 2) == 4) << 0;
+  right |= (flash(0x1FFFE, (u32)&ones, 4, 2) == -1) << 1;
+  right |= (flash(0x4000000, (u32)&ones, 4, 2) == -1) << 2;
+  right |= (flash(0x1FFFE, (u32)&ones, 0xFFFFFFFF, 2) == -1) << 3;
+  // what the drive tells about itself, and what of that can be set
+  right |= (drive(0x12, 0, 10) == 10) << 4;
+  right |= (drive(0x12, 200, 20) == 0) << 5;
+  right |= (drive(0x11, 0, 32) == 32 && frame[10] == 'S') << 6;
+  right |= (drive(0x11, 32, 200) == 200 && zeros(0, 200)) << 7;
+  right |= (drive(0x13, 0, 200) == 200 && frame[0] == 0xF0 && zeros(10, 200)) << 8;
+  right |= (drive(0x15, 0, 200) == 200 && frame[2] == 2 && zeros(6, 200)) << 9;
+  // two sectors to where there is room for one: the second is at the start of the memory, which is there a second time
+  static u32 what[4] = {45150, 2, 0x8CFFF800, 0};
+  const u32 last = *(volatile u32*)0xAC0000B8;
+  const int asked = discs(16, (u32)what, 0, 0);
+  discs(0, 0, 0, 2);
+  right |= (*(volatile u32*)0xACFFF800 == 0x41474553 && last != *(volatile u32*)0xAC0088B8 && *(volatile u32*)0xAC0000B8 == *(volatile u32*)0xAC0088B8) << 10;
+  // the drive's state, which is 10 bytes long, and where it reads, which is 14
+  right |= (drive(0x10, 8, 40) == 40 && zeros(0, 40)) << 11;
+  discs(asked, (u32)what, 0, 1); // it takes no other request before that
+  what[0] = 1, what[1] = 200, what[2] = (u32)frame;
+  for (int i = 0; i < 200; ++i) frame[i] = 0xAA;
+  discs(34, (u32)what, 0, 0);
+  discs(0, 0, 0, 2);
+  right |= (frame[3] == 14 && frame[13] != 0xAA && frame[14] == 0xAA && frame[199] == 0xAA) << 12;
+  // more of the settings' memory than there is
+  right |= (flash(0, (u32)frame, 0xFFFFFFFF, 1) == -1) << 13;
+  fill(right == 0x3FFF ? 0x07E0 : 0x001F);
+  // else what went wrong, for who looks: a black square for each that is right
+  for (int each = 0; each < 14; ++each)
+    for (int y = 0; y < 8; ++y)
+      for (int x = 0; x < 8; ++x) if (right >> each & 1) ((volatile u16*)0xA5000000)[(20 + y) * 320 + 20 + each * 16 + x] = 0;
+  for (;;) {}
+}
+
 void main(void)
 {
   PVR(0x50) = 0, PVR(0x54) = 0;
@@ -249,6 +322,7 @@ void main(void)
   fill(0xF800);
   show_on_unit();
   if (*(volatile u8*)0xAC008046 == 'N') network(); // T-9990N
+  if (*(volatile u8*)0xAC008046 == 'B') asks_too_much(); // T-9990B
   u32 before = 0;
   for (int turn = 0;; ++turn)
   {

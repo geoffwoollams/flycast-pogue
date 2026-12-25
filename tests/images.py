@@ -169,6 +169,7 @@ for n in (1, 2):
 write("list/both.m3u", b"".join(b"../set/Two Discs (USA) (Disc %d)/Two Discs (USA) (Disc %d).gdi\n" % (n, n) for n in (1, 2)))
 gdi("net/Net", "T-9990N", "NET GAME")
 gdi("net/Other Net", "T-9991N", "OTHER NET GAME")
+gdi("asks/Asks", "T-9990B", "ASKS TOO MUCH")
 gdi("small/Small", "T-99906", "SMALL GAME", needs="0799A11", program=b"\0" * 100)
 chd("whole.chd", "T-99907", "PACKED GAME")
 gdi("known/x", "MK-51035", "A NAME OF ITS OWN")
