@@ -1,0 +1,47 @@
+Whether a disc image could be written to was tried by opening it for that, each time its size was asked for.
+
+diff --git a/shell/libretro/storage.cpp b/shell/libretro/storage.cpp
+index c67b622..5c9491b 100644
+--- a/shell/libretro/storage.cpp
++++ b/shell/libretro/storage.cpp
+@@ -17,26 +17,15 @@
+ #include "storage.h"
+ 
+ #include <file/file_path.h>
++#include <unistd.h>
+ 
+ struct retro_vfs_interface* hostfs::LibretroStorage::vfs_interface = nullptr;
+ 
+-bool hostfs::LibretroStorage::isFileWriteable(const std::string& path)
+-{
+-	// Not ideal; would be nicer if the VFS API gave us a direct way of checking this.
+-	RFILE* file = filestream_open(path.c_str(), RETRO_VFS_FILE_ACCESS_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+-
+-	if (file == nullptr)
+-		return false;
+-
+-	filestream_close(file);
+-	return true;
+-}
+-
+ hostfs::FileInfo hostfs::LibretroStorage::makeFileInfo(std::string name, std::string path)
+ {
+ 	const bool is_directory = path_is_directory(path.c_str());
+ 	const size_t size = path_get_size(path.c_str());
+-	const bool is_writeable = isFileWriteable(path);
++	const bool is_writeable = access(path.c_str(), W_OK) == 0;
+ 
+ 	return {std::move(name), std::move(path), is_directory, size, is_writeable};
+ }
+diff --git a/shell/libretro/storage.h b/shell/libretro/storage.h
+index 077b95a..5cd43b0 100644
+--- a/shell/libretro/storage.h
++++ b/shell/libretro/storage.h
+@@ -90,7 +90,6 @@ class LibretroStorage : public CustomStorage
+ protected:
+ 	static struct retro_vfs_interface* vfs_interface;
+ 
+-	static bool isFileWriteable(const std::string& path);
+ 	static FileInfo makeFileInfo(std::string name, std::string path);
+ 
+ public:
