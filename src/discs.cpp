@@ -360,13 +360,16 @@ struct Search
       Report(DAMAGED.code);
       return {};
     }
-    const Contents contents = ReadSafely(path);
-    if (!contents.problem.empty())
+    // Each disc of a set is asked for by itself, and finds the others: no image is read twice for that
+    static std::map<fs::path, Contents> all;
+    auto known = all.find(path);
+    if (known == all.end()) known = all.emplace(path, ReadSafely(path)).first;
+    if (!known->second.problem.empty())
     {
-      Report(contents.problem);
+      Report(known->second.problem);
       return {};
     }
-    return Describe(path, contents);
+    return Describe(path, known->second);
   }
 
   void Add(const fs::path& path)

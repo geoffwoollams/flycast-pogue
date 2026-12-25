@@ -240,6 +240,13 @@ if cc -shared -fPIC tests/slow.c -o "$work/slow.so"; then
     grep -q "still ending: waited" "$work/slow/log.txt" && ok || bad "slow-2: didn't wait"
     [ "$(stat -c %s "$work/slow/cards/$id/vmu1.bin")" = 131072 ] && [ ! -e "$work/slow/cards/$id/vmu1.bin.crash" ] && ok || bad "slow-1: the card isn't written"
 else bad "tests/slow.c doesn't compile"; fi
+# each image of a set is read once, however often it is named
+if cc -shared -fPIC tests/forks.c -o "$work/forks.so" -ldl; then
+    set="$work/discs/set/Two Discs (USA)"
+    FORKS=$work/forks.count LP_NO_RAST=true PRELOAD=$work/forks.so play forks "$set (Disc 1)/Two Discs (USA) (Disc 1).gdi" 0 \
+        --disc "$set (Disc 1)/Two Discs (USA) (Disc 1).gdi" --disc "$set (Disc 2)/Two Discs (USA) (Disc 2).gdi" <<< "1 quit"
+    got=$(stat -c %s "$work/forks.count" 2> /dev/null); [ "$got" = 2 ] && ok || bad "forks: two images were read ${got:-no} times"
+else bad "tests/forks.c doesn't compile"; fi
 # a memory unit that can't be written is tried again now and then, not all the time: once at first, once later, and once at the end
 mkdir -p "$work/full/data/cards/$id/vmu1.bin.new"
 LP_NO_RAST=true play full "$game" 1 <<< "fast on
