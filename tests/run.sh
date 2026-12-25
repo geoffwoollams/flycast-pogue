@@ -35,6 +35,7 @@ info flat/Flat.gdi 'd[0]["serial"]' T-99902
 info "sheet/Sheet (Japan).cue" 'd[0]["serial"], d[0]["region"]' "('T-99903', 'Japan')"
 info home.cdi 'd[0]["serial"], d[0]["needs_bios"]' "('T-99904', False)"
 [ -f "$work/discs/packed.chd" ] && info packed.chd 'd[0]["serial"]' T-99903
+info whole.chd 'd[0]["serial"]' T-99907
 info set 'len(d), len(d[0]["discs"]), d[0]["disc_count"]' "(1, 2, 2)"
 info "set/Two Discs (USA) (Disc 2)/Two Discs (USA) (Disc 2).gdi" '[x.split("(")[-1] for x in d[0]["discs"]]' "['Disc 1).gdi', 'Disc 2).gdi']"
 info list/both.m3u 'len(d[0]["discs"])' 2
@@ -43,7 +44,14 @@ info nothing 'd' "[]"
 for each in cut:damaged short:damaged empty:damaged other:damaged gone:damaged many:damaged noise:not-dreamcast text:not-dreamcast nothing-here:missing; do
     info "odd/${each%:*}.gdi" 'd["error"]["code"]' "${each#*:}"
 done
-for each in gone.cue:damaged cd.cue:not-dreamcast noise.chd:damaged noise.cdi:damaged loop.m3u:damaged; do info "odd/${each%:*}" 'd["error"]["code"]' "${each#*:}"; done
+for each in gone.cue:damaged cd.cue:not-dreamcast noise.chd:damaged names.chd:damaged tracks.chd:damaged noise.cdi:damaged loop.m3u:damaged bare.cue:damaged; do info "odd/${each%:*}" 'd["error"]["code"]' "${each#*:}"; done
+# one that ends in the middle of a name isn't read for ever
+for each in open.gdi open.cue; do
+    got=$(python3 -I -c 'import json, resource, subprocess, sys
+said = subprocess.run(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+print(json.loads(said)["error"]["code"], resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss < 500000)' "$program" info "$work/discs/odd/$each" 2>&1 | tail -1)
+    [ "$got" = "damaged True" ] && ok || bad "info odd/$each: $got (whether with little memory), not damaged True"
+done
 id=$("$program" info "$work/discs/Test Game (Europe)" | sed -n 's/.*"id": "\(.*\)".*/\1/p')
 [ "$("$program" saves "$work/discs/Test Game (Europe)" | tr -d ' \n')" = "{\"saves\":[\"cards/$id\"],\"shared\":false}" ] && ok || bad saves
 [ "$("$program" saves "$work/discs/Test Game (Europe)" --set memory_cards=shared | tr -d ' \n')" = "{\"saves\":[\"cards/shared\"],\"shared\":true}" ] && ok || bad "saves, shared"
@@ -143,13 +151,16 @@ fast on
 S
 log change "disc: 2 of 2"; log change "state 1: loaded"
 LP_NO_RAST=true play second "$work/discs/set/Two Discs (USA) (Disc 2)/Two Discs (USA) (Disc 2).gdi" 0 <<< "1 quit"
-for f in flat/Flat.gdi "sheet/Sheet (Japan).cue" packed.chd home.cdi; do
+for f in flat/Flat.gdi "sheet/Sheet (Japan).cue" packed.chd whole.chd home.cdi; do
     [ -e "$work/discs/$f" ] || continue
     play "kind-${f##*.}-${f%%/*}" "$work/discs/$f" 0 <<< "fast on
 300 shot @1.png
 301 quit"
     red "kind-${f##*.}-${f%%/*}/1"
 done
+# one whose program is too short to start: the console switches off, and nothing crashes
+play small "$work/discs/small/Small.gdi" 0 <<< "600 quit"
+log small "Boot file too small"; log small "the console is off"
 # what is saved is there the next time, and in one unit for all if that is wanted
 DATA=$work/keeps LP_NO_RAST=true play saves-1 "$game" 0 <<< "fast on
 200 press b 4

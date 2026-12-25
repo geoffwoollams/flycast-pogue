@@ -1,0 +1,206 @@
+Disc images are files from anywhere: names in a .chd that are longer than their place, a .gdi or .cue that ends in the middle of a
+name, more tracks than a table of contents has room for, a folder that goes on after its end, and a program that is smaller or
+larger than can be.
+
+diff --git a/core/hw/sh4/sh4_mem.cpp b/core/hw/sh4/sh4_mem.cpp
+index 196cdf5..15b0400 100644
+--- a/core/hw/sh4/sh4_mem.cpp
++++ b/core/hw/sh4/sh4_mem.cpp
+@@ -282,7 +282,7 @@ u8* GetMemPtr(u32 addr, u32 size)
+ 	if (((addr >> 26) & 7) == 3)
+ 	{
+ 		// Area 3
+-		if ((addr & RAM_MASK) + size > RAM_SIZE)
++		if (size > RAM_SIZE - (addr & RAM_MASK))
+ 			return nullptr;
+ 		else
+ 			return &mem_b[addr & RAM_MASK];
+diff --git a/core/imgread/chd.cpp b/core/imgread/chd.cpp
+index 19132cd..6c68699 100644
+--- a/core/imgread/chd.cpp
++++ b/core/imgread/chd.cpp
+@@ -51,7 +51,11 @@ struct CHDTrack : TrackFile
+ 		if (disc->old_hunk!=hunk)
+ 		{
+ 			if (chd_read(disc->chd,hunk,disc->hunk_mem) != CHDERR_NONE)
++			{
++				// It may have been written over in part
++				disc->old_hunk = 0xFFFFFFFF;
+ 				return false;
++			}
+ 			disc->old_hunk = hunk;
+ 		}
+ 
+@@ -148,26 +152,28 @@ void CHDDisc::tryOpen(const char* file)
+ 
+ 	for(;;)
+ 	{
+-		char type[16], subtype[16], pgtype[16], pgsub[16];
++		// What the file says may be longer than there is room for, and need not end
++		memset(temp, 0, sizeof(temp));
++		char type[16]{}, subtype[16]{}, pgtype[16]{}, pgsub[16]{};
+ 		int tkid=-1, frames=0, pregap=0, postgap=0, padframes=0;
+ 
+-		err = chd_get_metadata(chd, CDROM_TRACK_METADATA2_TAG, (u32)tracks.size(), temp, sizeof(temp), &temp_len, &tag, &flags);
++		err = chd_get_metadata(chd, CDROM_TRACK_METADATA2_TAG, (u32)tracks.size(), temp, sizeof(temp) - 1, &temp_len, &tag, &flags);
+ 		if (err == CHDERR_NONE)
+ 		{
+ 			//"TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d PREGAP:%d PGTYPE:%s PGSUB:%s POSTGAP:%d"
+-			sscanf(temp, CDROM_TRACK_METADATA2_FORMAT, &tkid, type, subtype, &frames, &pregap, pgtype, pgsub, &postgap);
++			sscanf(temp, "TRACK:%d TYPE:%15s SUBTYPE:%15s FRAMES:%d PREGAP:%d PGTYPE:%15s PGSUB:%15s POSTGAP:%d", &tkid, type, subtype, &frames, &pregap, pgtype, pgsub, &postgap);
+ 		}
+-		else if (CHDERR_NONE== (err = chd_get_metadata(chd, CDROM_TRACK_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp), &temp_len, &tag, &flags)) )
++		else if (CHDERR_NONE== (err = chd_get_metadata(chd, CDROM_TRACK_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp) - 1, &temp_len, &tag, &flags)) )
+ 		{
+ 			//CDROM_TRACK_METADATA_FORMAT	"TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d"
+-			sscanf(temp, CDROM_TRACK_METADATA_FORMAT, &tkid, type, subtype, &frames);
++			sscanf(temp, "TRACK:%d TYPE:%15s SUBTYPE:%15s FRAMES:%d", &tkid, type, subtype, &frames);
+ 		}
+ 		else
+ 		{
+-			err = chd_get_metadata(chd, GDROM_OLD_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp), &temp_len, &tag, &flags);
++			err = chd_get_metadata(chd, GDROM_OLD_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp) - 1, &temp_len, &tag, &flags);
+ 			if (err != CHDERR_NONE)
+ 			{
+-				err = chd_get_metadata(chd, GDROM_TRACK_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp), &temp_len, &tag, &flags);
++				err = chd_get_metadata(chd, GDROM_TRACK_METADATA_TAG, (u32)tracks.size(), temp, sizeof(temp) - 1, &temp_len, &tag, &flags);
+ 				if (err == CHDERR_NONE)
+ 					needAudioSwap = true;
+ 			}
+@@ -175,7 +181,7 @@ void CHDDisc::tryOpen(const char* file)
+ 			if (err != CHDERR_NONE)
+ 				break;
+ 			//GDROM_TRACK_METADATA_FORMAT	"TRACK:%d TYPE:%s SUBTYPE:%s FRAMES:%d PAD:%d PREGAP:%d PGTYPE:%s PGSUB:%s POSTGAP:%d"
+-			sscanf(temp, GDROM_TRACK_METADATA_FORMAT, &tkid, type, subtype, &frames, &padframes, &pregap, pgtype, pgsub, &postgap);
++			sscanf(temp, "TRACK:%d TYPE:%15s SUBTYPE:%15s FRAMES:%d PAD:%d PREGAP:%d PGTYPE:%15s PGSUB:%15s POSTGAP:%d", &tkid, type, subtype, &frames, &padframes, &pregap, pgtype, pgsub, &postgap);
+ 			isGdrom = true;
+ 		}
+ 
+diff --git a/core/imgread/common.cpp b/core/imgread/common.cpp
+index 0f6b0b6..644bec9 100644
+--- a/core/imgread/common.cpp
++++ b/core/imgread/common.cpp
+@@ -119,7 +119,13 @@ Disc* OpenDisc(const std::string& path, std::vector<u8> *digest)
+ 		Disc *disc = driver(path.c_str(), digest);
+ 
+ 		if (disc != nullptr)
+-			return disc;
++		{
++			// More don't fit in the table of contents that games get
++			if (disc->tracks.size() <= 99)
++				return disc;
++			delete disc;
++			break;
++		}
+ 	}
+ 
+ 	throw FlycastException(i18n::Ts("Unknown disk format"));
+diff --git a/core/imgread/cue.cpp b/core/imgread/cue.cpp
+index 40d6fea..7716e4e 100644
+--- a/core/imgread/cue.cpp
++++ b/core/imgread/cue.cpp
+@@ -106,7 +106,7 @@ Disc* cue_parse(const char* file, std::vector<u8> *digest)
+ 			if (token == "SESSION")
+ 			{
+ 				// Multi-session
+-				u32 cur_session;
++				u32 cur_session = 0;
+ 				cuesheet >> cur_session;
+ 				if (cur_session == 0)
+ 					WARN_LOG(GDROM, "CUE parse error: invalid session number %s", token.c_str());
+@@ -152,16 +152,18 @@ Disc* cue_parse(const char* file, std::vector<u8> *digest)
+ 		else if (token == "FILE")
+ 		{
+ 			track_filename.clear();
+-			char last;
+-			do {
+-				cuesheet >> last;
+-			} while (isspace(last));
++			char last = 0;
++			cuesheet >> last;
++			if (!cuesheet)
++				throw FlycastException(i18n::Ts("Invalid CUE file"));
+ 
+ 			if (last == '"')
+ 			{
+ 				cuesheet >> std::noskipws;
+ 				for (;;) {
+ 					cuesheet >> last;
++					if (!cuesheet)
++						throw FlycastException(i18n::Ts("Invalid CUE file"));
+ 					if (last == '"')
+ 						break;
+ 					track_filename += last;
+@@ -218,10 +220,12 @@ Disc* cue_parse(const char* file, std::vector<u8> *digest)
+ 		}
+ 		else if (token == "INDEX")
+ 		{
+-			u32 index_num;
++			u32 index_num = 0;
+ 			cuesheet >> index_num;
+ 			if (index_num == 1)
+ 			{
++				if (track_filename.empty() || track_secsize == 0)
++					throw FlycastException(i18n::Ts("Invalid CUE file"));
+ 				cuesheet >> token;
+ 				int indexFAD = 0;
+ 				int min = 0, sec = 0, frame = 0;
+diff --git a/core/imgread/gdi.cpp b/core/imgread/gdi.cpp
+index ae69106..2744317 100644
+--- a/core/imgread/gdi.cpp
++++ b/core/imgread/gdi.cpp
+@@ -57,16 +57,18 @@ static Disc* load_gdi(const char* file, std::vector<u8> *digest)
+ 		gdi >> CTRL;
+ 		gdi >> SSIZE;
+ 
+-		char last;
+-		do {
+-			gdi >> last;
+-		} while (isspace(last));
++		char last = 0;
++		gdi >> last;
++		if (!gdi)
++			throw FlycastException(i18n::Ts("Invalid GDI file"));
+ 		
+ 		if (last == '"')
+ 		{
+ 			gdi >> std::noskipws;
+ 			for(;;) {
+ 				gdi >> last;
++				if (!gdi)
++					throw FlycastException(i18n::Ts("Invalid GDI file"));
+ 				if (last == '"')
+ 					break;
+ 				track_filename += last;
+diff --git a/core/imgread/isofs.cpp b/core/imgread/isofs.cpp
+index 31119db..de39e69 100644
+--- a/core/imgread/isofs.cpp
++++ b/core/imgread/isofs.cpp
+@@ -87,7 +87,11 @@ IsoFs::Entry *IsoFs::Directory::nextEntry()
+ 		if (dir->length == 0)
+ 			return nullptr;
+ 	}
+-	std::string name(dir->filename.str + 1, dir->filename.str[0]);
++	// No further than the directory goes
++	const size_t left = data.size() - index;
++	if (left < sizeof(iso9660_dir_t) || left < offsetof(iso9660_dir_t, filename) + 1 + (u8)dir->filename.str[0])
++		return nullptr;
++	std::string name(dir->filename.str + 1, (u8)dir->filename.str[0]);
+ 
+ 	u32 startFad = decode_iso733(dir->extent) + 150;
+ 	u32 len = decode_iso733(dir->size);
+diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
+index 0ecde79..cf0a0ac 100644
+--- a/core/reios/reios.cpp
++++ b/core/reios/reios.cpp
+@@ -92,6 +92,10 @@ static bool reios_locate_bootfile(const char* bootfile)
+ 	u32 size = bootFile->getSize();
+ 	if (ip_meta.wince == '1' && !descrambl)
+ 	{
++		if (size <= 2048) {
++			ERROR_LOG(REIOS, "Boot file too small: %d", size);
++			return false;
++		}
+ 		bootFile->read(GetMemPtr(0x8ce01000, 2048), 2048);
+ 		offset = 2048;
+ 		size -= offset;

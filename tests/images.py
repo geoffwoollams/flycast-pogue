@@ -21,10 +21,10 @@ def entry(name, sector, size, folder=False):
     return bytes([len(data)]) + data[1:]
 
 
-def about(serial, title, areas="JUE", disc="GD-ROM1/1", boot="1ST_READ.BIN"):
+def about(serial, title, areas="JUE", disc="GD-ROM1/1", boot="1ST_READ.BIN", needs="0799A10"):
     """The first 16 sectors: what the disc is, and what starts its program"""
     page = b"".join(text.encode().ljust(size)[:size] for text, size in (
-        ("SEGA SEGAKATANA", 16), ("POGUE TESTS", 16), ("0000 " + disc, 16), (areas, 8), ("0799A10", 8), (serial, 10), ("V1.000", 6),
+        ("SEGA SEGAKATANA", 16), ("POGUE TESTS", 16), ("0000 " + disc, 16), (areas, 8), (needs, 8), (serial, 10), ("V1.000", 6),
         ("20000101", 16), (boot, 16), ("POGUE TESTS", 16), (title, 128)))
     start = struct.pack("<HHHHI", 0xD001, 0x402B, 0x0009, 0x0009, 0x8C010000)  # mov.l @(4,pc),r0; jmp @r0; nop
     return (page.ljust(0x300, b"\0") + start).ljust(16 * 2048, b"\0")
@@ -90,7 +90,7 @@ def write(name, data):
         file.write(data)
 
 
-def tracks(name, serial, title, **more):
+def tracks(name, serial, title, program=program, **more):
     """The three of a GD-ROM, and the name of each file"""
     data = sectors(about(serial, title, **more), [(b"1ST_READ.BIN", program)], HIGH)
     low = [bytes(2048)] * 300
@@ -138,6 +138,28 @@ def cdi(name, serial, title):
     write(name, bytes(2352 * 452) + bytes(2048 * 150) + b"".join(data) + end + struct.pack("<I", len(end) + 4))
 
 
+def chd(name, serial, title, names=("MODE1_RAW", "AUDIO", "MODE1_RAW"), more=0):
+    """A GD-ROM packed as one file, but not compressed"""
+    data = raw(sectors(about(serial, title), [(b"1ST_READ.BIN", program)], HIGH), HIGH)
+    frames = [data[i:i + 2352] + bytes(96) for i in range(0, len(data), 2352)]
+    hunk, before = 8 * 2448, HIGH // 8
+    body = b"".join(frames)
+    count = -(-len(body) // hunk)
+    lines = ["TRACK:%d TYPE:%s SUBTYPE:NONE FRAMES:%d PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0" % (n + 1, kind, length)
+             for n, (kind, length) in enumerate(list(zip(names, (304, HIGH - 304, count * 8))) + [("AUDIO", 8)] * more)]
+    map_at = 124
+    start = -(-(map_at + 4 * (before + count)) // hunk)
+    at = (start + count) * hunk
+    header = b"MComprHD" + struct.pack(">II4IQQQII", 124, 5, 0, 0, 0, 0, (before + count) * hunk, map_at, at, hunk, 2448) + bytes(60)
+    places = struct.pack(">%dI" % (before + count), *([0] * before + list(range(start, start + count))))
+    notes = b""
+    for n, line in enumerate(lines):
+        text = line.encode() + b"\0"
+        after = at + len(notes) + 16 + len(text) if n + 1 < len(lines) else 0
+        notes += b"CHGD" + struct.pack(">IQ", 1 << 24 | len(text), after) + text
+    write(name, (header + places).ljust(start * hunk, b"\0") + body.ljust(count * hunk, b"\0") + notes)
+
+
 gdi("Test Game (Europe)/Test Game (Europe)", "T-99901", "TEST GAME", areas="  E")
 gdi("flat/Flat", "T-99902", "FLAT GAME", flat=True)
 cue("sheet/Sheet (Japan)", "T-99903", "SHEET GAME", areas="J")
@@ -147,6 +169,8 @@ for n in (1, 2):
 write("list/both.m3u", b"".join(b"../set/Two Discs (USA) (Disc %d)/Two Discs (USA) (Disc %d).gdi\n" % (n, n) for n in (1, 2)))
 gdi("net/Net", "T-9990N", "NET GAME")
 gdi("net/Other Net", "T-9991N", "OTHER NET GAME")
+gdi("small/Small", "T-99906", "SMALL GAME", needs="0799A11", program=b"\0" * 100)
+chd("whole.chd", "T-99907", "PACKED GAME")
 gdi("known/x", "MK-51035", "A NAME OF ITS OWN")
 
 files, _ = tracks("odd/x", "T-99901", "TEST GAME")
@@ -165,3 +189,8 @@ write("odd/noise.cdi", bytes(i * 7919 >> 5 & 255 for i in range(5000)) + struct.
 write("odd/loop.m3u", b"loop.m3u\n")
 write("odd/text.gdi", b"hello")
 write("nothing/readme.txt", b"hello")
+write("odd/open.gdi", b"3\n1 0 4 2352 a.bin 0\n2 450 0 2352 a.bin 0\n3 45000 4 2352 \"a.bin 0\n")
+write("odd/open.cue", b'FILE "a.bin BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+write("odd/bare.cue", b'FILE "a.bin" BINARY\n  TRACK 01 MODE1/2352\nREM HIGH-DENSITY AREA\n    INDEX 01 00:00:00\n')
+chd("odd/names.chd", "T-99901", "TEST GAME", names=("MODE1_RAW", "A" * 400, "MODE1_RAW"))
+chd("odd/tracks.chd", "T-99901", "TEST GAME", more=120)
