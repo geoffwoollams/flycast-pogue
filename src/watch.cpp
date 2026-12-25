@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -85,7 +86,9 @@ void WatchDesktop()
 {
   for (;;)
   {
-    Sleep(LOOK_EVERY);
+    // As rarely as finds one that is stuck no later than that
+    const uint64_t begun = s_away_since, so_far = begun ? Now() - begun : 0;
+    Sleep(so_far < STUCK ? std::max(LOOK_EVERY, long(STUCK - so_far)) : LOOK_EVERY);
     const uint64_t since = s_away_since;
     if (!since || Now() - since < STUCK || s_ending || !s_desktop.try_lock()) continue;
     // Still the same frame? The events stay where they are, for the main thread if it comes back
