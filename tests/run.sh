@@ -252,7 +252,7 @@ mkdir -p "$work/full/data/cards/$id/vmu1.bin.new"
 LP_NO_RAST=true play full "$game" 1 <<< "fast on
 200 press b 4
 1100 quit"; code full card-not-saved
-got=$(grep -c "can't be written" "$work/full/data/log.txt"); [ "$got" -ge 3 ] && [ "$got" -le 5 ] && ok || bad "full: written $got times"
+got=$(grep -c "the memory unit .* can't be written" "$work/full/data/log.txt"); [ "$got" -ge 3 ] && [ "$got" -le 5 ] && ok || bad "full: written $got times"
 # files of the player's that are broken
 mkdir -p "$work/broken/data/cards/$id" "$work/broken/data/states/$id"
 echo x > "$work/broken/data/cards/$id/vmu1.bin"; echo x > "$work/broken/data/states/$id/slot1.state"
