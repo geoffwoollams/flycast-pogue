@@ -31,6 +31,7 @@ enum Kind : uint8_t { HELLO = 1, BYE = 2, FRAME = 3 };
 constexpr size_t SMALLEST = 14, LARGEST = 1518; // an Ethernet frame
 constexpr size_t PART = 1200;                   // of a frame in one message: with it, a packet fits into any VPN's
 constexpr size_t MOST_PEERS = 32, MOST_WAITING = 256;
+constexpr int MOST_AT_ONCE = 512; // messages read in a millisecond of the console's time, or a frame
 constexpr int MOST_ANSWERS = 2000; // to greetings, in HELLO_EVERY
 constexpr uint64_t HELLO_EVERY = 500, LOST_AFTER = 5000; // milliseconds
 
@@ -461,7 +462,8 @@ void Listen()
 {
   std::vector<uint8_t> message;
   net::Address from;
-  while (net::Receive(&message, &from))
+  // Not without an end, should somebody send faster than this reads
+  for (int count = 0; count < MOST_AT_ONCE && net::Receive(&message, &from); ++count)
   {
     net::Reader reader(message);
     if (reader.Get<uint32_t>() != MARK || reader.Get<uint8_t>() != VERSION) continue;
