@@ -240,6 +240,12 @@ if cc -shared -fPIC tests/slow.c -o "$work/slow.so"; then
     grep -q "still ending: waited" "$work/slow/log.txt" && ok || bad "slow-2: didn't wait"
     [ "$(stat -c %s "$work/slow/cards/$id/vmu1.bin")" = 131072 ] && [ ! -e "$work/slow/cards/$id/vmu1.bin.crash" ] && ok || bad "slow-1: the card isn't written"
 else bad "tests/slow.c doesn't compile"; fi
+# a memory unit that can't be written is tried again now and then, not all the time: once at first, once later, and once at the end
+mkdir -p "$work/full/data/cards/$id/vmu1.bin.new"
+LP_NO_RAST=true play full "$game" 1 <<< "fast on
+200 press b 4
+1100 quit"; code full card-not-saved
+got=$(grep -c "can't be written" "$work/full/data/log.txt"); [ "$got" -ge 3 ] && [ "$got" -le 5 ] && ok || bad "full: written $got times"
 # files of the player's that are broken
 mkdir -p "$work/broken/data/cards/$id" "$work/broken/data/states/$id"
 echo x > "$work/broken/data/cards/$id/vmu1.bin"; echo x > "$work/broken/data/states/$id/slot1.state"

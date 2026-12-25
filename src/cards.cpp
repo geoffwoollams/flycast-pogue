@@ -25,6 +25,7 @@ namespace {
 
 constexpr int PORTS = 4;
 constexpr int QUIET = 30; // frames without a write: the game is done, half a second after
+constexpr int AGAIN = 600; // frames until a write that failed is tried again
 constexpr int LONGEST_END = 30'000; // milliseconds: a slow disk has that long to take what an ending game writes
 constexpr size_t SIZE = 128 * 1024, ROOT = 255 * 512;
 using Data = std::array<uint8_t, SIZE>;
@@ -34,7 +35,7 @@ struct Card
   bool used = false, filled = false;
   std::string path, draft;
   Data seen, written; // as of the last look, and in the file
-  int quiet = 0;
+  int quiet = 0, wait = 0;
   std::future<bool> writing;
   Data being_written;
 };
@@ -61,9 +62,11 @@ bool Finish(Card& card)
   if (card.writing.get())
   {
     card.written = card.being_written;
+    card.wait = 0;
     return true;
   }
   Log("error the memory unit %s can't be written", card.path.c_str());
+  card.wait = AGAIN;
   return false;
 }
 
@@ -160,8 +163,8 @@ void Update()
       card.quiet = 0;
     }
     else if (card.quiet <= QUIET && ++card.quiet == QUIET && !card.writing.valid() && card.seen != card.written) Write(card);
-    // The one before it took longer than that
-    else if (card.quiet > QUIET && !card.writing.valid() && card.seen != card.written) card.quiet = 0;
+    // The one before it took longer than that, or failed
+    else if (card.quiet > QUIET && !card.writing.valid() && card.seen != card.written && (!card.wait || !--card.wait)) card.quiet = 0;
   }
 }
 
