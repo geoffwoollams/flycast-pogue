@@ -184,9 +184,11 @@ bool SaveState(std::vector<uint8_t>* state)
 bool LoadState(const std::vector<uint8_t>& state)
 {
   // (What reads it doesn't look for the end everywhere)
-  std::vector<uint8_t> whole(state);
   if (!s_state_size) s_state_size = retro_serialize_size();
-  whole.resize(std::max(whole.size(), s_state_size) + STATE_GROWS);
+  std::vector<uint8_t> whole;
+  whole.reserve(std::max(state.size(), s_state_size) + STATE_GROWS);
+  whole = state;
+  whole.resize(whole.capacity());
   return retro_unserialize(whole.data(), whole.size());
 }
 
