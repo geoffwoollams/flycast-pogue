@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out" "$work/flycast-pogue"
 cp LICENSE NOTICE "$work/flycast-pogue/"
-scripts/licences.sh "$tag" > "$work/flycast-pogue/THIRD-PARTY"
+scripts/licences.sh "$tag" $([ -n "$arm64" ] || echo build/release) > "$work/flycast-pogue/THIRD-PARTY"
 pack() { tar --owner=0 --group=0 --mtime=@0 --sort=name -cJf "$@"; }
 # the source as it was built, all of it: the repository has everything but the container's packages
 mkdir "$work/source"
