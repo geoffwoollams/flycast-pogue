@@ -1,0 +1,58 @@
+A frame's values are set for the shaders it uses, not for all there are.
+
+diff --git a/core/rend/gles/gldraw.cpp b/core/rend/gles/gldraw.cpp
+index 76bb580..16394b7 100644
+--- a/core/rend/gles/gldraw.cpp
++++ b/core/rend/gles/gldraw.cpp
+@@ -165,6 +165,12 @@ void SetGPState(const PolyParam* gp,u32 cflip=0)
+ 								  ShaderUniforms.dithering);
+ 	
+ 	glcache.UseProgram(CurrentShader->program);
++	if (CurrentShader->frame != ShaderUniforms.frame)
++	{
++		CurrentShader->frame = ShaderUniforms.frame;
++		ShaderUniforms.Set(CurrentShader);
++		resetN2UniformCache(CurrentShader);
++	}
+ 	if (CurrentShader->trilinear_alpha != -1)
+ 		glUniform1f(CurrentShader->trilinear_alpha, trilinear_alpha);
+ 	if (gpuPalette != 0)
+diff --git a/core/rend/gles/gles.cpp b/core/rend/gles/gles.cpp
+index aaecb6c..5f3e839 100644
+--- a/core/rend/gles/gles.cpp
++++ b/core/rend/gles/gles.cpp
+@@ -1178,12 +1178,8 @@ bool OpenGLRenderer::renderFrame(int width, int height)
+ 		ShaderUniforms.dithering = false;
+ 	}
+ 
+-	for (auto& it : gl.shaders)
+-	{
+-		glcache.UseProgram(it.second.program);
+-		ShaderUniforms.Set(&it.second);
+-		resetN2UniformCache(&it.second);
+-	}
++	// Each shader gets these values when it is first used (SetGPState)
++	ShaderUniforms.frame++;
+ #ifndef GLES2
+ 	if (gl.prim_restart_fixed_supported)
+ 		glEnable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+diff --git a/core/rend/gles/gles.h b/core/rend/gles/gles.h
+index 9082a5d..e794406 100755
+--- a/core/rend/gles/gles.h
++++ b/core/rend/gles/gles.h
+@@ -48,6 +48,7 @@ void DrawStrips();
+ struct PipelineShader
+ {
+ 	GLuint program;
++	u32 frame;	// the last it was given the values of
+ 
+ 	GLint depth_scale;
+ 	GLint pp_ClipTest;
+@@ -414,6 +415,7 @@ extern struct ShaderUniforms_t
+ 	} base_clipping;
+ 	bool dithering;
+ 	float ditherDivisor[4];
++	u32 frame;
+ 
+ 	void Set(const PipelineShader* s)
+ 	{
