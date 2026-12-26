@@ -11,3 +11,5 @@
 # scripts/release.sh writes the entries.
 #
 # ---- entries
+
+runtime v0.1.0 a6e5fe6b9261eaf6c5b6107aacc4dbed69815f21f486a471a30ee446b740b608 0 https://github.com/geoffwoollams/flycast-pogue/releases/download/v0.1.0/flycast-pogue-x86_64.tar.xz
