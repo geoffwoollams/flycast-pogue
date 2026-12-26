@@ -49,6 +49,9 @@ struct Runner
   bool wants_pause = false; // the menu does
   bool menu = true; // there is one
   bool fast = false; // as fast as it goes, without sound: for tests
+  int saving = -1, saving_held = 0; // the slot whose state is being written, and how long the game waited for it
+  bool menu_saves = false;
+  uint64_t saving_since = 0;
   int next_disc = -1, tray = 0; // the disc to put in, once the tray has been open that many frames
   uint64_t mouse_at = 0;
   bool mouse_hidden = false, mouse_taken = false; // taken: it is the console's, and moves nothing else
@@ -261,17 +264,41 @@ void UpdateTray()
 
 void ShowSlot(int slot) { pogue_overlay_set_slot(r.overlay, slot, states::Time(slot)); }
 
-bool SaveState(int slot)
+void StateIsSaved(bool worked)
 {
-  const uint64_t start = SDL_GetTicks();
-  const bool worked = states::Save(slot);
-  Log("state %d: %s in %d ms", slot + 1, worked ? "saved" : "error not saved", int(SDL_GetTicks() - start));
+  const int slot = r.saving;
+  Log("state %d: %s in %d ms, %d of them the game's", slot + 1, worked ? "saved" : "error not saved", int(SDL_GetTicks() - r.saving_since), r.saving_held);
   ShowSlot(slot);
-  return worked;
+  if (r.menu_saves) pogue_overlay_state_result(r.overlay, worked);
+  r.saving = -1;
+}
+
+// The state that is being written
+void FinishState(bool wait)
+{
+  if (r.saving < 0 || (!wait && !states::Written())) return;
+  bool worked;
+  {
+    const watch::Away away;
+    worked = states::Result();
+  }
+  StateIsSaved(worked);
+}
+
+void SaveState(int slot, bool menu)
+{
+  FinishState(true);
+  r.saving = slot;
+  r.menu_saves = menu;
+  r.saving_since = SDL_GetTicks();
+  const bool taken = states::Save(slot);
+  r.saving_held = int(SDL_GetTicks() - r.saving_since);
+  if (!taken) StateIsSaved(false);
 }
 
 bool LoadState(int slot)
 {
+  FinishState(true);
   if (lan::Linked())
   {
     Log("state %d: not loaded while others are in the network", slot + 1);
@@ -328,7 +355,7 @@ void DoActions()
       case POGUE_OVERLAY_SET_PAUSED:
         r.wants_pause = action.a;
         break;
-      case POGUE_OVERLAY_SAVE_STATE: pogue_overlay_state_result(r.overlay, SaveState(action.a)); break;
+      case POGUE_OVERLAY_SAVE_STATE: SaveState(action.a, true); break;
       case POGUE_OVERLAY_LOAD_STATE: pogue_overlay_state_result(r.overlay, LoadState(action.a)); break;
       case POGUE_OVERLAY_SET_VOLUME: SetVolume(action.a); break;
       case POGUE_OVERLAY_SCREENSHOT: pogue_overlay_screenshot_result(r.overlay, Screenshot()); break;
@@ -511,7 +538,7 @@ void DoScript(const std::vector<std::string>& words)
     Draw();
     video::SaveWindow(value);
   }
-  else if (what == "save") SaveState(number - 1);
+  else if (what == "save") SaveState(number - 1, false);
   else if (what == "load") LoadState(number - 1);
   else if (what == "disc") ChangeDisc(number - 1);
   else if (what == "fast") r.fast = value == "on", r.due = 0;
@@ -602,6 +629,7 @@ void Loop()
     while (SDL_PollEvent(&event)) DoEvent(event);
     pogue_overlay_sdl3_update(r.helper);
     DoActions();
+    FinishState(false);
     if (!r.running) break;
     TakeMouse(r.mouse_taken || (!video::Inside() && SDL_GetWindowFlags(video::Window()) & SDL_WINDOW_FULLSCREEN));
     lan::Update();
@@ -790,6 +818,7 @@ int Play(const Launch& launch)
   watch::Look(WantsOut);
   Loop();
   Log(watch::Ending() ? "told to end" : "ended");
+  FinishState(true);
   watch::End();
   lan::Close();
   const bool saved = cards::Flush();

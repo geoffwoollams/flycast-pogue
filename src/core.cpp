@@ -27,6 +27,8 @@ retro_hw_render_callback s_hw{};
 retro_disk_control_ext_callback s_discs{};
 bool s_loaded, s_ended, s_options_changed;
 double s_rate = 60, s_aspect = 4.0 / 3;
+size_t s_state_size; // when it was asked for
+constexpr size_t STATE_GROWS = 256 << 10;
 
 void CoreLog(retro_log_level level, const char* format, ...)
 {
@@ -162,9 +164,16 @@ double Aspect() { return s_aspect; }
 
 bool SaveState(std::vector<uint8_t>* state)
 {
-  state->assign(retro_serialize_size(), 0);
-  if (!retro_serialize(state->data(), state->size())) return false;
-  // The size is the most there can be: what is left over is zeros
+  // To ask for the size takes as long as the state itself, and it is about the same each time
+  const bool asked = !s_state_size;
+  if (asked) s_state_size = retro_serialize_size();
+  state->assign(s_state_size + STATE_GROWS, 0);
+  if (!retro_serialize(state->data(), state->size()))
+  {
+    s_state_size = 0;
+    return !asked && SaveState(state);
+  }
+  // What is left over is zeros
   size_t used = state->size();
   while (used && !(*state)[used - 1]) --used;
   state->resize(used);
@@ -175,7 +184,8 @@ bool LoadState(const std::vector<uint8_t>& state)
 {
   // (What reads it doesn't look for the end everywhere)
   std::vector<uint8_t> whole(state);
-  whole.resize(std::max(whole.size(), retro_serialize_size()));
+  if (!s_state_size) s_state_size = retro_serialize_size();
+  whole.resize(std::max(whole.size(), s_state_size) + STATE_GROWS);
   return retro_unserialize(whole.data(), whole.size());
 }
 
