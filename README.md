@@ -27,7 +27,7 @@ Games for the console's broadband adapter find each other between computers, on 
 same game on both. A firewall has to let UDP ports 47740 to 47747 through. More is in
 [Playing together](https://github.com/geoffwoollams/flycast-pogue/wiki/Playing-together).
 
-Memory units, states and `log.txt` live in `~/.local/share/flycast-pogue/`. Nothing is ever written beside a game. When something goes wrong,
+Memory units, states and `log.txt` live in `~/.local/share/pogue/runnerdata/flycast-pogue/`. Nothing is ever written beside a game. When something goes wrong,
 see [Troubleshooting](https://github.com/geoffwoollams/flycast-pogue/wiki/Troubleshooting).
 
 ## Licences
