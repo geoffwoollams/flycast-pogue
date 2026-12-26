@@ -36,6 +36,7 @@ info "sheet/Sheet (Japan).cue" 'd[0]["serial"], d[0]["region"]' "('T-99903', 'Ja
 info home.cdi 'd[0]["serial"], d[0]["needs_bios"]' "('T-99904', False)"
 [ -f "$work/discs/packed.chd" ] && info packed.chd 'd[0]["serial"]' T-99903
 info whole.chd 'd[0]["serial"]' T-99907
+info old.chd 'd[0]["serial"]' T-99908
 info set 'len(d), len(d[0]["discs"]), d[0]["disc_count"]' "(1, 2, 2)"
 info "set/Two Discs (USA) (Disc 2)/Two Discs (USA) (Disc 2).gdi" '[x.split("(")[-1] for x in d[0]["discs"]]' "['Disc 1).gdi', 'Disc 2).gdi']"
 info list/both.m3u 'len(d[0]["discs"])' 2
@@ -44,7 +45,7 @@ info nothing 'd' "[]"
 for each in cut:damaged short:damaged empty:damaged other:damaged gone:damaged many:damaged noise:not-dreamcast text:not-dreamcast nothing-here:missing; do
     info "odd/${each%:*}.gdi" 'd["error"]["code"]' "${each#*:}"
 done
-for each in gone.cue:damaged cd.cue:not-dreamcast noise.chd:damaged names.chd:damaged tracks.chd:damaged noise.cdi:damaged loop.m3u:damaged bare.cue:damaged; do info "odd/${each%:*}" 'd["error"]["code"]' "${each#*:}"; done
+for each in gone.cue:damaged cd.cue:not-dreamcast noise.chd:damaged names.chd:damaged tracks.chd:damaged itself.chd:damaged circle.chd:damaged noise.cdi:damaged loop.m3u:damaged bare.cue:damaged; do info "odd/${each%:*}" 'd["error"]["code"]' "${each#*:}"; done
 # one that ends in the middle of a name isn't read for ever
 for each in open.gdi open.cue; do
     got=$(python3 -I -c 'import json, resource, subprocess, sys
@@ -68,26 +69,34 @@ play() {
 }
 code() { local got; got=$(json "$work/$1/out" 'd["error"]["code"]'); [ "$got" = "$2" ] && ok || bad "$1: code $got, not $2"; }
 colour() { python3 -I - "$@" <<'P'
-# the colour in the middle of a PNG, as red green blue
+# the colour in the middle of a PNG, as red green blue; of two, whether their right halves are the same, and not of one colour
 import struct, sys, zlib
-data = open(sys.argv[1], "rb").read()
-width, height, depth, kind = struct.unpack(">IIBB", data[16:26])
-at, packed = 8, b""
-while at < len(data):
-    size, name = struct.unpack(">I4s", data[at:at + 8])
-    if name == b"IDAT": packed += data[at + 8:at + 8 + size]
-    at += size + 12
-each = {2: 3, 6: 4}[kind]
-rows, before = zlib.decompress(packed), bytes(width * each)
-for y in range(height // 2 + 1):
-    how, row = rows[y * (width * each + 1)], bytearray(rows[y * (width * each + 1) + 1:(y + 1) * (width * each + 1)])
-    for i in range(len(row)):
-        a, b, c = row[i - each] if i >= each else 0, before[i], before[i - each] if i >= each else 0
-        p = a + b - c
-        near = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
-        row[i] = row[i] + [0, a, b, (a + b) // 2, near][how] & 255
-    before = row
-print(*before[width // 2 * each:width // 2 * each + 3])
+def picture(path, part):
+    data = open(path, "rb").read()
+    width, height, depth, kind = struct.unpack(">IIBB", data[16:26])
+    at, packed = 8, b""
+    while at < len(data):
+        size, name = struct.unpack(">I4s", data[at:at + 8])
+        if name == b"IDAT": packed += data[at + 8:at + 8 + size]
+        at += size + 12
+    each = {2: 3, 6: 4}[kind]
+    rows, before, all = zlib.decompress(packed), bytes(width * each), []
+    for y in range(int(height * part)):
+        how, row = rows[y * (width * each + 1)], bytearray(rows[y * (width * each + 1) + 1:(y + 1) * (width * each + 1)])
+        for i in range(len(row)):
+            a, b, c = row[i - each] if i >= each else 0, before[i], before[i - each] if i >= each else 0
+            p = a + b - c
+            near = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            row[i] = row[i] + [0, a, b, (a + b) // 2, near][how] & 255
+        before = row
+        all.append(bytes(row[width // 2 * each:]))
+    return each, all
+if len(sys.argv) > 2:
+    one, two = (picture(path, 1)[1] for path in sys.argv[1:])
+    print("same" if one == two and len(set(one)) > 1 else "different")
+else:
+    each, rows = picture(sys.argv[1], 0.51)
+    print(*rows[-1][:3])
 P
 }
 red() { # the test program's screen
@@ -164,6 +173,18 @@ play asks "$work/discs/asks/Asks.gdi" 0 <<< "fast on
 301 quit"
 read -r red green blue <<< "$(colour "$work/asks/1.png" 2> /dev/null)"
 [ "${green:-0}" -gt 200 ] && [ "$red" -lt 60 ] && [ "$blue" -lt 60 ] && ok || bad "asks/1 is $red $green $blue: a black square in build/tests/asks/1.png for each that went well"
+# what the graphics chip draws: in red fog, in none, and in green fog; the same with and without the memory unit's screen above
+# it, which decides whether the picture is copied
+for each in on off; do
+    play "draws-$each" "$work/discs/draws/Draws.gdi" 0 --set vmu_screen=$each <<< "fast on
+80 shot @1.png
+180 shot @2.png
+580 shot @3.png
+581 quit"
+    got=$(for shot in 1 2 3; do colour "$work/draws-$each/$shot.png"; done 2> /dev/null | tr '\n' ,)
+    [ "$got" = "255 0 0,0 0 255,0 255 0," ] && ok || bad "draws-$each: $got"
+done
+for shot in 1 2 3; do got=$(colour "$work/draws-on/$shot.png" "$work/draws-off/$shot.png"); [ "$got" = same ] && ok || bad "draws, $shot: $got with and without the memory unit's screen"; done
 # one whose program is too short to start: the console switches off, and nothing crashes
 play small "$work/discs/small/Small.gdi" 0 <<< "600 quit"
 log small "Boot file too small"; log small "the console is off"
@@ -265,6 +286,18 @@ play broken "$game" 0 <<< "fast on
 601 quit"
 [ -f "$work/broken/data/cards/$id/vmu1.bin.damaged" ] && ok || bad "a broken card is kept"
 read -r red _ blue <<< "$(colour "$work/broken/1.png")"; [ "$red" -gt 240 ] && [ "$blue" -lt 60 ] && ok || bad "the game goes on after a broken state"
+# states with the right sum and wrong contents: refused or not, the program goes on
+LP_NO_RAST=true play state "$game" 0 <<< "fast on
+200 save 1
+220 quit"
+log state "state 1: saved"
+if python3 -I tests/states.py "$work/state/data/states/$id" 2> "$work/state/missing"; then
+    { echo "fast on"; for slot in {2..10}; do echo "$((90 + 10 * slot)) load $slot"; done; echo "210 load 1
+240 shot @1.png
+241 quit"; } | DATA=$work/state/data play damaged "$game" 0
+    red damaged/1; log state "error not loaded"; log state "state 1: loaded"
+elif grep -q OSError "$work/state/missing"; then echo "left out: damaged states, without libzstd and libxxhash"
+else bad "tests/states.py: $(tail -1 "$work/state/missing")"; fi
 echo "$passed $failed" > "$work/3.count"; } > "$work/3.log" 2>&1 &
 
 # The main thread gets stuck, and the game is told to end by a signal, or by what the player does (which the script does in its place):
@@ -532,6 +565,12 @@ lan 'one stays "$disc" <<< "$stays" & a=$!
 12 until %stays/again
 20 quit\""; wait $a' &
 one_by_one
+# a state from before the game has used the network adapter
+lan 'one unused "$disc" <<< "fast on
+1 save 1
+2 load 1
+3 quit"' &
+one_by_one
 # one crashes; the other one goes on
 lan 'one survives "$disc" <<< "$meets
 12 alone
@@ -693,7 +732,8 @@ one_by_one
 one_by_one
 fi
 wait
-for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 taken-1 taken-2 early-1 early-2 waiting ends-1 ends-2; do ended $name 0; done
+for name in stays leaves follows survives named called far-1 far-2 three-1 three-2 three-3 other off own-1 own-2 hostile-1 hostile-2 taken-1 taken-2 early-1 early-2 waiting ends-1 ends-2 unused; do ended $name 0; done
+log unused "state 1: loaded"
 ended crashes 139
 if command -v wg > /dev/null; then
     for name in vpn-1 vpn-2; do ended $name 0; sees $name/1 green; done

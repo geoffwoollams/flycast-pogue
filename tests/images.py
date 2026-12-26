@@ -6,7 +6,7 @@ import os
 import struct
 import sys
 
-program = open(sys.argv[1], "rb").read().ljust(6144, b"\0")
+program = open(sys.argv[1], "rb").read().ljust(8192, b"\0")
 out = sys.argv[2]
 HIGH = 45000  # where the part of a GD-ROM that holds the game starts
 
@@ -138,6 +138,29 @@ def cdi(name, serial, title):
     write(name, bytes(2352 * 452) + bytes(2048 * 150) + b"".join(data) + end + struct.pack("<I", len(end) + 4))
 
 
+def old_chd(name, serial, title, same):
+    """In the format before that, where a part can be the same as another: `same` says for some which one"""
+    data = raw(sectors(about(serial, title), [(b"1ST_READ.BIN", program)], HIGH), HIGH)
+    hunk, before = 8 * 2448, HIGH // 8
+    body = b"".join(data[i:i + 2352] + bytes(96) for i in range(0, len(data), 2352))
+    count = -(-len(body) // hunk)
+    lines = ["TRACK:%d TYPE:%s SUBTYPE:NONE FRAMES:%d PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0" % (n + 1, kind, length)
+             for n, (kind, length) in enumerate((("MODE1_RAW", 304), ("AUDIO", HIGH - 304), ("MODE1_RAW", count * 8)))]
+    start = 108 + 16 * (before + count) + 16
+    at = start + count * hunk
+    header = b"MComprHD" + struct.pack(">IIIIIQQI", 108, 4, 0, 0, before + count, (before + count) * hunk, at, hunk) + b"\1" * 60
+    places = [(0, 3)] * before + [(start + i * hunk, 2) for i in range(count)]  # 3: these eight bytes over and over, 2: as it is
+    for n, other in same.items():
+        places[before + n] = (before + other, 4)
+    table = b"".join(struct.pack(">QIHBB", offset, 0, hunk & 0xFFFF, 0, kind | 16) for offset, kind in places)
+    notes = b""
+    for n, line in enumerate(lines):
+        text = line.encode() + b"\0"
+        after = at + len(notes) + 16 + len(text) if n + 1 < len(lines) else 0
+        notes += b"CHGD" + struct.pack(">IQ", 1 << 24 | len(text), after) + text
+    write(name, header + table + b"EndOfListCookie\0" + body.ljust(count * hunk, b"\0") + notes)
+
+
 def chd(name, serial, title, names=("MODE1_RAW", "AUDIO", "MODE1_RAW"), more=0):
     """A GD-ROM packed as one file, but not compressed"""
     data = raw(sectors(about(serial, title), [(b"1ST_READ.BIN", program)], HIGH), HIGH)
@@ -170,8 +193,10 @@ write("list/both.m3u", b"".join(b"../set/Two Discs (USA) (Disc %d)/Two Discs (US
 gdi("net/Net", "T-9990N", "NET GAME")
 gdi("net/Other Net", "T-9991N", "OTHER NET GAME")
 gdi("asks/Asks", "T-9990B", "ASKS TOO MUCH")
+gdi("draws/Draws", "T-9990P", "DRAWS")
 gdi("small/Small", "T-99906", "SMALL GAME", needs="0799A11", program=b"\0" * 100)
 chd("whole.chd", "T-99907", "PACKED GAME")
+old_chd("old.chd", "T-99908", "OLD PACKED GAME", {9: 8, 10: 9})
 gdi("known/x", "MK-51035", "A NAME OF ITS OWN")
 
 files, _ = tracks("odd/x", "T-99901", "TEST GAME")
@@ -195,3 +220,5 @@ write("odd/open.cue", b'FILE "a.bin BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 
 write("odd/bare.cue", b'FILE "a.bin" BINARY\n  TRACK 01 MODE1/2352\nREM HIGH-DENSITY AREA\n    INDEX 01 00:00:00\n')
 chd("odd/names.chd", "T-99901", "TEST GAME", names=("MODE1_RAW", "A" * 400, "MODE1_RAW"))
 chd("odd/tracks.chd", "T-99901", "TEST GAME", more=120)
+old_chd("odd/itself.chd", "T-99901", "TEST GAME", {0: 0})
+old_chd("odd/circle.chd", "T-99901", "TEST GAME", {0: 1, 1: 0})

@@ -1,5 +1,6 @@
 // The program on tests/run.sh's discs. It fills the screen with a colour that changes, saves to the memory unit when B is
-// pressed, shakes the controller with X, and on the disc for networks speaks to the others that run it.
+// pressed, shakes the controller with X, on the disc for networks speaks to the others that run it, and on the one for the
+// graphics chip has that draw.
 __asm__(".section .start,\"ax\"\n mov.l 1f,r15\n mov.l 2f,r0\n jmp @r0\n nop\n .align 2\n1: .long 0x8cf00000\n2: .long main\n.text\n");
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -238,18 +239,88 @@ static void network(void)
   }
 }
 
+// ---- the graphics chip
+
+static void give(const u32* words) // 32 bytes of what is to be drawn
+{
+  volatile u32* const queue = (volatile u32*)0xE0000000;
+  for (int i = 0; i < 8; ++i) queue[i] = words[i];
+  __asm__ volatile("pref @%0" : : "r"(queue));
+}
+
+static void rectangle(int left, int top, int right, int bottom, u32 colour, int fog)
+{
+  // whole numbers up to 512 as floats
+  #define FLOAT(n) ({ u32 v = (u32)(n), e = 0; if (v) { while (v >> e > 1) ++e; v = (e + 127) << 23 | (v << (23 - e) & 0x7FFFFF); } v; })
+  const u32 kind[8] = {0x80000000, 6u << 29, 1u << 29 | (fog ? 0 : 2u << 22), 0, 0, 0, 0, 0};
+  give(kind);
+  for (int i = 0; i < 4; ++i)
+  {
+    const u32 corner[8] = {0xE0000000 | (i == 3) << 28, FLOAT(i & 2 ? right : left), FLOAT(i & 1 ? bottom : top), 0x3F800000, 0, 0, colour, 0};
+    give(corner);
+  }
+}
+
+static void draws(void)
+{
+  volatile u32* const memory = (volatile u32*)0xA5000000;
+  static const u32 none[8];
+  static const u32 background[15] = {7u << 29, 1u << 29 | 2u << 22, 0, 0, 0, 0x3F000000, 0xFF000000, 0, 0, 0x3F000000, 0xFF000000, 0, 0, 0x3F000000, 0xFF000000};
+  for (u32 i = 0; i < 80; ++i) // ten tiles by eight: only opaque things
+  {
+    volatile u32* const tile = memory + 0x380000 / 4 + i * 6;
+    tile[0] = (i == 79 ? 0x80000000 : 0) | (i / 10) << 8 | (i % 10) << 2, tile[1] = 0x300000 + i * 32;
+    for (int each = 2; each < 6; ++each) tile[each] = 0x80000000;
+  }
+  for (int i = 0; i < 15; ++i) memory[0x280000 / 4 + i] = background[i];
+  PVR(0xEC) = 0xA4, PVR(0xF0) = 0x110011; // the picture is where a television shows it
+  REG(0xFF000038) = 0x10;
+  PVR(0x20) = 0x200000, PVR(0x2C) = 0x380000;
+  PVR(0x48) = 1, PVR(0x4C) = 80;
+  PVR(0x68) = 319 << 16, PVR(0x6C) = 239 << 16;
+  PVR(0x7C) = 0x27DF77;
+  PVR(0x88) = 0x3F000000, PVR(0x8C) = 1 << 24 | 0x80000 / 4 << 3;
+  PVR(0xB8) = 0xFF07, PVR(0xF4) = 0x400;
+  PVR(0x124) = 0x300000, PVR(0x12C) = 0x340000, PVR(0x128) = 0x200000, PVR(0x130) = 0x280000;
+  PVR(0x13C) = 7 << 16 | 9, PVR(0x140) = 1, PVR(0x164) = 0x310000;
+  for (int i = 0; i < 128; ++i) PVR(0x200 + 4 * i) = 0xFFFF; // nothing is seen through this fog
+  for (int turn = 0;; ++turn)
+  {
+    // Red fog, then none for a while, and as it is back it is green
+    const int fog = turn < 100 || turn >= 200;
+    PVR(0xB0) = turn < 100 ? 0xFF0000 : 0x00FF00;
+    PVR(0x144) = 0x80000000;
+    (void)PVR(0x144);
+    rectangle(60, 40, 260, 200, 0xFF0000FF, fog);
+    rectangle(280, 10, 310, 30, 0xFFFFFFFF, 0);
+    give(none);
+    PVR(0x60) = turn & 1 ? 0x100000 : 0;
+    REG(0xA05F6900) = 4;
+    PVR(0x14) = 1;
+    while (!(REG(0xA05F6900) & 4)) {}
+    PVR(0x50) = turn & 1 ? 0x100000 : 0;
+    wait_frame();
+  }
+}
+
 // ---- what no game should ask for: the console stays whole
 
 typedef int call(u32 r4, u32 r5, u32 r6, u32 r7);
 #define DRIVE8(at) (*(volatile u8*)(0xA05F7000 + (at)))
 #define DRIVE16(at) (*(volatile u16*)(0xA05F7000 + (at)))
 
+static void ask_drive(const u16* packet)
+{
+  DRIVE8(0x9C) = 0xA0;
+  while ((DRIVE8(0x18) & 0x88) != 8) {}
+  DRIVE8(0x9C) = 0xEF; // it is busy with the first
+  for (int i = 0; i < 6; ++i) DRIVE16(0x80) = packet[i];
+}
+
 static int drive(int command, int offset, int size) // how many bytes it gives or waits for, which are then in `frame`
 {
   const u16 packet[6] = {(u16)command, (u16)offset, (u16)size, 0, 0, 0};
-  DRIVE8(0x9C) = 0xA0;
-  while ((DRIVE8(0x18) & 0x88) != 8) {}
-  for (int i = 0; i < 6; ++i) DRIVE16(0x80) = packet[i];
+  ask_drive(packet);
   while (DRIVE8(0x18) & 0x80) {}
   if (!(DRIVE8(0x18) & 8)) return 0;
   const int count = DRIVE8(0x90) | DRIVE8(0x94) << 8;
@@ -303,9 +374,26 @@ static void asks_too_much(void)
   right |= (frame[3] == 14 && frame[13] != 0xAA && frame[14] == 0xAA && frame[199] == 0xAA) << 12;
   // more of the settings' memory than there is
   right |= (flash(0, (u32)frame, 0xFFFFFFFF, 1) == -1) << 13;
-  fill(right == 0x3FFF ? 0x07E0 : 0x001F);
+  // to play and to seek in ways there aren't: refused, and it says why
+  right |= (drive(0x0520, 0, 0) == 0 && drive(0x13, 0, 10) == 10 && frame[2] == 5 && frame[8] == 0x24) << 14;
+  right |= (drive(0x0621, 0, 0) == 0 && drive(0x13, 0, 10) == 10 && frame[2] == 5 && frame[8] == 0x24) << 15;
+  // no sectors, straight to the memory
+  DRIVE8(0x84) = 1;
+  right |= (drive(0x2030, 0, 0) == 0) << 16;
+  // 17 sectors (more than it reads at once) to a place for more, whose size isn't a multiple of 32
+  static const u16 read[6] = {0x2030, 0xB000, 0x005E, 0, 0, 17}; // from 45150 on
+  for (int i = 0; i < 40960; i += 4) *(volatile u32*)(0xAC800000 + i) = 0xAAAAAAAA;
+  ask_drive(read);
+  REG(0xA05F7414) = 0;
+  REG(0xA05F7404) = 0x0C800000, REG(0xA05F7408) = 40960 + 31, REG(0xA05F740C) = 1;
+  REG(0xA05F7414) = 1, REG(0xA05F7418) = 1;
+  while (DRIVE8(0x18) & 0x80) {}
+  right |= (*(volatile u32*)0xAC800000 == 0x41474553 && *(volatile u32*)(0xAC800000 + 34812) != 0xAAAAAAAA) << 17;
+  right |= (*(volatile u32*)(0xAC800000 + 34816) == 0xAAAAAAAA) << 18;
+  DRIVE8(0x84) = 0;
+  fill(right == 0x7FFFF ? 0x07E0 : 0x001F);
   // else what went wrong, for who looks: a black square for each that is right
-  for (int each = 0; each < 14; ++each)
+  for (int each = 0; each < 19; ++each)
     for (int y = 0; y < 8; ++y)
       for (int x = 0; x < 8; ++x) if (right >> each & 1) ((volatile u16*)0xA5000000)[(20 + y) * 320 + 20 + each * 16 + x] = 0;
   for (;;) {}
@@ -322,6 +410,7 @@ void main(void)
   fill(0xF800);
   show_on_unit();
   if (*(volatile u8*)0xAC008046 == 'N') network(); // T-9990N
+  if (*(volatile u8*)0xAC008046 == 'P') draws(); // T-9990P
   if (*(volatile u8*)0xAC008046 == 'B') asks_too_much(); // T-9990B
   u32 before = 0;
   for (int turn = 0;; ++turn)

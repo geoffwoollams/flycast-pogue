@@ -1,0 +1,170 @@
+What the drive is asked for wrongly gets an answer, as from a real one, in place of the end of the program.
+
+diff --git a/core/hw/gdrom/gdromv3.cpp b/core/hw/gdrom/gdromv3.cpp
+index 3463ef9..3db04c0 100644
+--- a/core/hw/gdrom/gdromv3.cpp
++++ b/core/hw/gdrom/gdromv3.cpp
+@@ -269,7 +269,11 @@ static void gd_set_state(gd_states state)
+ 			
+ 		case gds_readsector_dma:
+ 			dma_buff.clear();
+- 			dma_buff.fill(read_params);
++			if (read_params.remaining_sectors == 0)
++				// No sector asked for: nothing to transfer
++				gd_set_state(gds_procpacketdone);
++			else
++				dma_buff.fill(read_params);
+ 			break;
+ 
+ 		case gds_pio_end:
+@@ -705,6 +709,17 @@ u32 gd_get_subcode(u32 format, u32 fad, u8 *subc_info)
+ 	return subc_info[3];
+ }
+ 
++// The answer to a request with a parameter that doesn't exist
++static void gd_invalid_field()
++{
++	INFO_LOG(GDROM, "GDROM: Invalid field in SPI frame: %02x %02x", packet_cmd.data_8[0], packet_cmd.data_8[1]);
++	GDStatus.CHECK = 1;
++	sns_key = 5;	// Illegal request
++	sns_asc = 0x24;	// Invalid field in command packet
++	sns_ascq = 0;
++	gd_set_state(gds_procpacketdone);
++}
++
+ static void gd_process_spi_cmd()
+ {
+ 
+@@ -953,7 +968,10 @@ static void gd_process_spi_cmd()
+ 				}
+ 			}
+ 			else
+-				die("SPI_CD_PLAY: unknown parameter");
++			{
++				gd_invalid_field();
++				break;
++			}
+ 
+ 			DEBUG_LOG(GDROM, "CDDA StartAddr=%d EndAddr=%d repeats=%d status=%d CurrAddr=%d",cdda.StartAddr.FAD,
+ 					cdda.EndAddr.FAD, cdda.repeats, cdda.status, cdda.CurrAddr.FAD);
+@@ -966,6 +984,11 @@ static void gd_process_spi_cmd()
+ 		{
+ 			const u32 param_type = packet_cmd.data_8[1] & 7;
+ 			printf_spicmd("SPI_CD_SEEK param_type=%d", param_type);
++			if (param_type == 0 || param_type > 4)
++			{
++				gd_invalid_field();
++				break;
++			}
+ 
+ 			SecNumber.Status = GD_PAUSE;
+ 			if (cdda.status == cdda_t::Playing)
+@@ -997,12 +1020,7 @@ static void gd_process_spi_cmd()
+ 				GDStatus.DSC = 1;
+ #endif
+ 			}
+-			else if (param_type == 4)
+-			{
+-				//pause audio -- nothing more
+-			}
+-			else
+-				die("SPI_CD_SEEK  : not known parameter..");
++			// 4: pause audio -- nothing more
+ 
+ 			DEBUG_LOG(GDROM, "CDDA StartAddr=%d EndAddr=%d repeats=%d status=%d CurrAddr=%d",cdda.StartAddr.FAD,
+ 					cdda.EndAddr.FAD, cdda.repeats, cdda.status, cdda.CurrAddr.FAD);
+@@ -1196,8 +1214,11 @@ void WriteMem_gdrom(u32 Addr, u32 data, u32 sz)
+ 			INFO_LOG(GDROM, "GDROM: Bad size on GD_COMMAND reg");
+ 		else if ((DriveSel & 0x10) == 0)
+ 		{
+-			if (data != ATA_NOP && data != ATA_SOFT_RESET)
+-				verify(gd_state == gds_waitcmd);
++			if (data != ATA_NOP && data != ATA_SOFT_RESET && gd_state != gds_waitcmd)
++			{
++				INFO_LOG(GDROM, "GDROM: command %x ignored: another one is running (state %d)", data, gd_state);
++				break;
++			}
+ 			ata_command = (u8)data;
+ 			gd_set_state(gds_procata);
+ 		}
+@@ -1211,13 +1232,20 @@ void WriteMem_gdrom(u32 Addr, u32 data, u32 sz)
+ 	}
+ }
+ 
++// How much is to be transferred: the register's low five bits don't count, and 0 is the most there can be
++static u32 getDmaLength()
++{
++	const u32 len = SB_GDLEN & 0x01ffffe0;
++	return len == 0 ? 0x02000000 : len;
++}
++
+ static int getGDROMTicks()
+ {
+ 	if (SB_GDST & 1)
+ 	{
+ 		if (config::FastGDRomLoad)
+ 			return 512;
+-		u32 len = SB_GDLEN == 0 ? 0x02000000 : SB_GDLEN;
++		u32 len = getDmaLength();
+ 		if (len - SB_GDLEND > 10240)
+ 			// Large transfers: GD-ROM transfer rate 1.8 MB/s
+ 			return sh4CyclesForXfer(10240, 1'800'000);
+@@ -1247,18 +1275,10 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
+ 		return 0;
+ 
+ 	u32 src = SB_GDSTARD;
+-	u32 len = (SB_GDLEN == 0 ? 0x02000000 : SB_GDLEN) - SB_GDLEND;
+-	
+-	if(SB_GDLEN & 0x1F) 
+-	{
+-		die("\n!\tGDROM: SB_GDLEN has invalid size !\n");
+-		return 0;
+-	}
++	u32 len = getDmaLength() - SB_GDLEND;
+ 
+-	//if we don't have any more sectors to read
+-	if (read_params.remaining_sectors == 0)
+-		//make sure we don't underrun the cache :)
+-		len = std::min(len, dma_buff.getSize());
++	// No more than what is left of the sectors asked for
++	len = (u32)std::min<u64>(len, dma_buff.getSize() + (u64)read_params.remaining_sectors * read_params.sector_type);
+ 
+ 	len = std::min(len, (u32)10240);
+ 	// do we need to do this for GDROM DMA?
+@@ -1295,7 +1315,7 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
+ 	SB_GDLEND = (SB_GDLEND + len_backup) & 0x01ffffe0;
+ 	SB_GDSTARD += len_backup;
+ 
+-	if (SB_GDLEND == SB_GDLEN)
++	if (SB_GDLEND == (SB_GDLEN & 0x01ffffe0))
+ 	{
+ 		SB_GDST = 0;
+ 		asic_RaiseInterrupt(holly_GDROM_DMA);
+diff --git a/core/hw/pvr/ta.cpp b/core/hw/pvr/ta.cpp
+index 4207b04..a683bfc 100644
+--- a/core/hw/pvr/ta.cpp
++++ b/core/hw/pvr/ta.cpp
+@@ -225,7 +225,9 @@ static void DYNACALL ta_handle_cmd(u32 trans)
+ 				ta_fsm_cl=dat->pcw.ListType;
+ 			//printf("List %d ended\n",ta_fsm_cl);
+ 
+-			if (settings.platform.isNaomi2())
++			if (ta_fsm_cl >= std::size(ListEndInterrupt))
++				INFO_LOG(PVR, "End of a list that doesn't exist: %d", ta_fsm_cl);
++			else if (settings.platform.isNaomi2())
+ 				asic_RaiseInterruptBothCLX(ListEndInterrupt[ta_fsm_cl]);
+ 			else
+ 				asic_RaiseInterrupt(ListEndInterrupt[ta_fsm_cl]);
+diff --git a/core/reios/gdrom_hle.cpp b/core/reios/gdrom_hle.cpp
+index aabcddf..3f2368b 100644
+--- a/core/reios/gdrom_hle.cpp
++++ b/core/reios/gdrom_hle.cpp
+@@ -310,6 +310,8 @@ static void multi_xfer()
+ 	u32 size = gd_hle_state.params[1];
+ 
+ 	size = std::min(size, gd_hle_state.multi_read_count);
++	// Another request may have left an address there
++	gd_hle_state.multi_read_offset %= 2048;
+ 	while (size > 0)
+ 	{
+ 		u8 buf[2048];

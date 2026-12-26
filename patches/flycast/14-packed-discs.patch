@@ -1,0 +1,54 @@
+A part of a packed disc that is the same as another is always one after it, so that reading it comes to an end.
+
+diff --git a/core/deps/libchdr/src/libchdr_chd.c b/core/deps/libchdr/src/libchdr_chd.c
+index 83f5d2a..9088e77 100644
+--- a/core/deps/libchdr/src/libchdr_chd.c
++++ b/core/deps/libchdr/src/libchdr_chd.c
+@@ -2863,9 +2863,10 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t
+ 	chd_error err;
+ 
+ 	/* punt if no file */
+-	if (chd->file == NULL)
++	if (chd == NULL || chd->file == NULL)
+ 		return CHDERR_INVALID_FILE;
+ 
++again:
+ 	/* return an error if out of range */
+ 	if (hunknum >= chd->header.totalhunks)
+ 		return CHDERR_HUNK_OUT_OF_RANGE;
+@@ -2924,7 +2925,11 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t
+ 				if (chd->cachehunk == entry->offset && dest == chd->cache)
+ 					break;
+ #endif
+-				return hunk_read_into_memory(chd, entry->offset, dest);
++				/* always one before it, so that this comes to an end */
++				if (entry->offset >= hunknum)
++					return CHDERR_INVALID_DATA;
++				hunknum = entry->offset;
++				goto again;
+ 
+ 			/* parent-referenced data */
+ 			case V34_MAP_ENTRY_TYPE_PARENT_HUNK:
+@@ -2953,7 +2958,8 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t
+ 			blockoffs = (uint64_t)get_bigendian_uint32_t(rawmap) * (uint64_t)chd->header.hunkbytes;
+ 			if (blockoffs != 0) {
+ 				core_fseek(chd->file, blockoffs, SEEK_SET);
+-				int result = core_fread(chd->file, dest, chd->header.hunkbytes);
++				if (core_fread(chd->file, dest, chd->header.hunkbytes) != chd->header.hunkbytes)
++					return CHDERR_READ_ERROR;
+ 			/* TODO
+ 			else if (m_parent_missing)
+ 				throw CHDERR_REQUIRES_PARENT; */
+@@ -3044,7 +3050,11 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t
+ 				return CHDERR_NONE;
+ 
+ 			case COMPRESSION_SELF:
+-				return hunk_read_into_memory(chd, blockoffs, dest);
++				/* always one before it, so that this comes to an end */
++				if (blockoffs >= hunknum)
++					return CHDERR_INVALID_DATA;
++				hunknum = blockoffs;
++				goto again;
+ 
+ 			case COMPRESSION_PARENT:
+ 				if (chd->parent == NULL)
