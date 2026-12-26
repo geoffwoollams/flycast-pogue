@@ -30,6 +30,24 @@ same game on both. A firewall has to let UDP ports 47740 to 47747 through. More 
 Memory units, states and `log.txt` live in `~/.local/share/pogue/runnerdata/flycast-pogue/`. Nothing is ever written beside a game. When something goes wrong,
 see [Troubleshooting](https://github.com/geoffwoollams/flycast-pogue/wiki/Troubleshooting).
 
+## Compared to Flycast
+
+- Games for the broadband adapter find other computers by themselves, and in Quake III Arena (the American release) one console can run a match that others join.
+- A memory unit's file is written beside the old one and then takes its place, so it is never left half written.
+- What a disc image is comes from its contents, not from the end of its name.
+- Damaged or hostile disc images and saved states, and wrong requests from a game to the drive, are refused without ending the program.
+- What arrives over the network is limited, and nobody can take a linked console's place by repeating its greeting.
+- Fixed: two copies started at the same moment could share one console's memory, and a saved state that didn't load could leave the game stopped.
+- Packed discs (`.chd`) are unpacked ahead, and a saved state is compressed and written while the game goes on.
+- Less work for each picture and each sound, and the settings' memory is written only when it changed.
+
+## Thanks
+
+Thank you to flyinghead and the other developers of [Flycast](https://github.com/flyinghead/flycast), and of
+[reicast](https://github.com/skmp/reicast-emulator), which it grew from. Thanks too to the developers of
+[libchdr](https://github.com/flyinghead/libchdr) and [SDL](https://libsdl.org), to id Software, whose Quake III Arena server code part of this follows, and to
+[Redump](https://redump.info) for the names of games.
+
 ## Licences
 
 flycast-pogue's own work is under the GNU General Public License 3.0 or later ([LICENSE](LICENSE)). Flycast is under version 2.0 or later, and
