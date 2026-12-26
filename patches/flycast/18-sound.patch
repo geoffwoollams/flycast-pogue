@@ -1,0 +1,18 @@
+No lock for each sample of sound, as one thread makes and takes them.
+
+diff --git a/shell/libretro/audiostream.cpp b/shell/libretro/audiostream.cpp
+index 63fe0a4..22afbc2 100644
+--- a/shell/libretro/audiostream.cpp
++++ b/shell/libretro/audiostream.cpp
+@@ -211,7 +211,10 @@ void retro_audio_upload(void)
+ 
+ void WriteSample(s16 r, s16 l)
+ {
+-	const std::lock_guard<std::mutex> lock(audio_buffer_mutex);
++	// Without a thread for the console, the same one makes the samples and takes them
++	std::unique_lock<std::mutex> lock(audio_buffer_mutex, std::defer_lock);
++	if (config::ThreadedRendering)
++		lock.lock();
+ 
+ 	if (drop_samples)
+ 		return;
