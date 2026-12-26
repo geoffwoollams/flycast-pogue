@@ -9,6 +9,7 @@
 #include "hw/maple/maple_if.h"
 #include "hw/pvr/pvr_mem.h"
 #include "hw/sh4/sh4_sched.h"
+#include "rend/gles/postprocess.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -189,6 +190,7 @@ bool LoadState(const std::vector<uint8_t>& state)
   return retro_unserialize(whole.data(), whole.size());
 }
 
+unsigned PictureTexture() { return postProcessor.directTexture(); }
 uint16_t Pixel() { return uint16_t(vram[0] | vram[1] << 8); }
 
 uint8_t* Card(int port, size_t* size)

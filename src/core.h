@@ -35,6 +35,8 @@ double Clock();                   // seconds of the console's own time
 bool SaveState(std::vector<uint8_t>* state);
 bool LoadState(const std::vector<uint8_t>& state);
 
+// The texture the last picture was drawn into, top row first, or 0 if it is in the target
+unsigned PictureTexture();
 // What is on a port's memory unit now, or null
 uint8_t* Card(int port, size_t* size);
 // The first pixel of the video memory, as 5, 6 and 5 bits: for tests, as it is there whoever draws, and if nobody does

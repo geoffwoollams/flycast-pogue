@@ -1,0 +1,73 @@
+The picture is given out as it was drawn, without a copy, if nothing is drawn over it.
+
+diff --git a/core/rend/gles/postprocess.cpp b/core/rend/gles/postprocess.cpp
+index 357319a..e7a9e4c 100644
+--- a/core/rend/gles/postprocess.cpp
++++ b/core/rend/gles/postprocess.cpp
+@@ -21,6 +21,7 @@
+ 
+ #ifdef LIBRETRO
+ #include "quad.h"
++#include "rend/osd.h"
+ #include <array>
+ 
+ PostProcessor postProcessor;
+@@ -255,6 +256,7 @@ void PostProcessor::init(int width, int height)
+ void PostProcessor::term()
+ {
+ 	framebuffer.reset();
++	direct = false;
+ 	vertexBuffer.reset();
+ 	vertexArray.term();
+ 	PostProcessShader::term();
+@@ -274,8 +276,29 @@ GLuint PostProcessor::getFramebuffer(int width, int height)
+ 	return framebuffer->getFramebuffer();
+ }
+ 
++// Whether anything is drawn above the picture afterwards (drawVmusAndCrosshairs)
++static bool isDrawnOver()
++{
++	// A memory unit's screen that no game drew on is transparent
++	for (int i = 0; i < 8; i += 2)
++		if (vmu_lcd_status[i] && vmu_lcd_data[i][0] != 0 && settings.platform.isConsole())
++			return true;
++	for (int i = 0; i < 4; i++)
++		if (crosshairNeeded(i))
++			return true;
++	return false;
++}
++
+ void PostProcessor::render(GLuint output_fbo)
+ {
++	// Nothing to change about the picture: it can be shown from where it is
++	direct = !config::PowerVR2Filter && !gl.bogusBlitFramebuffer
++			&& gl.ofbo.shiftX == 0.f && gl.ofbo.shiftY == 0.f && !isDrawnOver();
++	if (direct)
++	{
++		glBindFramebuffer(GL_FRAMEBUFFER, output_fbo);
++		return;
++	}
+ 	glcache.Disable(GL_SCISSOR_TEST);
+ 	glcache.Disable(GL_DEPTH_TEST);
+ 	glcache.Disable(GL_STENCIL_TEST);
+diff --git a/core/rend/gles/postprocess.h b/core/rend/gles/postprocess.h
+index a92e336..2bf97f1 100644
+--- a/core/rend/gles/postprocess.h
++++ b/core/rend/gles/postprocess.h
+@@ -26,6 +26,8 @@ public:
+ 	void term();
+ 	void render(GLuint output_fbo);
+ 	GLuint getFramebuffer(int width, int height);
++	// The last picture, its first row at the top, or 0 if it was drawn into the front end's framebuffer
++	GLuint directTexture() const { return direct && framebuffer != nullptr ? framebuffer->getTexture() : 0; }
+ 
+ private:
+ 	void init(int width, int height);
+@@ -39,6 +41,7 @@ private:
+ 	std::unique_ptr<GlBuffer> vertexBuffer;
+ 	VertexArray vertexArray;
+ 	std::unique_ptr<GlFramebuffer> framebuffer;
++	bool direct = false;
+ };
+ 
+ extern PostProcessor postProcessor;

@@ -1,5 +1,6 @@
 #include "video.h"
 
+#include "core.h"
 #include "settings.h"
 #include "watch.h"
 
@@ -77,7 +78,7 @@ GLuint s_target, s_target_depth, s_target_texture, s_picture_texture, s_program,
 int s_target_width, s_target_height;
 retro_pixel_format s_format = RETRO_PIXEL_FORMAT_0RGB1555;
 
-// The last picture: in the target, bottom row first, or in a texture of its own, top row first
+// The last picture: in the target, bottom row first, or in a texture of its own or of the core's, top row first
 struct Picture
 {
   bool any, in_target;
@@ -206,9 +207,10 @@ void DrawPicture(int x, int y, int width, int height)
   glViewport(x, y, width, height);
   glActiveTexture(GL_TEXTURE0);
   glBindSampler(0, 0);
-  glBindTexture(GL_TEXTURE_2D, s_picture.in_target ? s_target_texture : s_picture_texture);
+  const GLuint direct = s_picture.in_target ? core::PictureTexture() : 0;
+  glBindTexture(GL_TEXTURE_2D, direct ? direct : s_picture.in_target ? s_target_texture : s_picture_texture);
   glUseProgram(s_program);
-  if (s_picture.in_target)
+  if (s_picture.in_target && !direct)
     glUniform4f(s_u_area, 0, 0, float(s_picture.width) / s_target_width, float(s_picture.height) / s_target_height);
   else glUniform4f(s_u_area, 0, 1, 1, -1);
   glUniform2f(s_u_size, float(s_picture.width), float(s_picture.height));
