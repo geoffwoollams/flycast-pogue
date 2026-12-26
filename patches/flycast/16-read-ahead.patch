@@ -1,0 +1,219 @@
+A packed disc's next parts are read and unpacked on a thread of their own.
+
+diff --git a/core/imgread/chd.cpp b/core/imgread/chd.cpp
+index 6c68699..694fca2 100644
+--- a/core/imgread/chd.cpp
++++ b/core/imgread/chd.cpp
+@@ -3,6 +3,9 @@
+ #include "oslib/storage.h"
+ #include "oslib/i18n.h"
+ #include "chd.h"
++#include <condition_variable>
++#include <mutex>
++#include <thread>
+ 
+ struct CHDDisc : Disc
+ {
+@@ -12,23 +15,166 @@ struct CHDDisc : Disc
+ 	static constexpr u32 SESSION_GAP = 11400;
+ 
+ 	chd_file *chd = nullptr;
+-	u8* hunk_mem = nullptr;
+-	u32 old_hunk = 0;
++
++	// The hunks read last, and the next ones, which a thread reads once a file is read from one end to the other.
++	// One of the two reads at a time, and nobody waits for a hunk that is there
++	static constexpr u32 SLOTS = 16;
++	static constexpr u32 AHEAD = 8;
++	static constexpr u32 LARGE = 256_KB;
++	static constexpr u32 NO_HUNK = 0xFFFFFFFF;
++	struct Slot
++	{
++		std::unique_ptr<u8[]> mem;
++		u32 hunk = NO_HUNK;
++		u32 used = 0;
++	};
++	Slot slots[SLOTS];
++	std::unique_ptr<u8[]> spare;	// of whoever is reading
++	u32 uses = 0;
++	u32 lastHunk = NO_HUNK;
++	u32 inOrder = 0;
++	u32 wish = NO_HUNK;		// the first of those to read ahead
++	u32 unreadable = NO_HUNK;
++	bool reading = false;
++	bool waiting = false;
++	bool ending = false;
++	std::mutex mutex;
++	std::condition_variable changed;
++	std::thread thread;
+ 
+ 	u32 hunkbytes = 0;
+ 	u32 sph = 0;
++	u32 totalHunks = 0;
+ 
+ 	void tryOpen(const char* file);
++	bool read(u32 hunk, u32 offset, u8 *dst, u32 length);
+ 
+ 	~CHDDisc() override
+ 	{
+-		delete[] hunk_mem;
++		if (thread.joinable())
++		{
++			{
++				std::lock_guard<std::mutex> lock(mutex);
++				ending = true;
++			}
++			changed.notify_all();
++			thread.join();
++		}
+ 
+ 		if (chd)
+ 			chd_close(chd);
+ 	}
++
++private:
++	Slot *find(u32 hunk);
++	u32 nextWished();
++	bool readHunk(std::unique_lock<std::mutex>& lock, u32 hunk);
++	void readAhead();
+ };
+ 
++CHDDisc::Slot *CHDDisc::find(u32 hunk)
++{
++	for (Slot& slot : slots)
++		if (slot.hunk == hunk)
++			return &slot;
++	return nullptr;
++}
++
++// The first hunk that is wished for and isn't there
++u32 CHDDisc::nextWished()
++{
++	if (wish == NO_HUNK)
++		return NO_HUNK;
++	for (u32 hunk = wish; hunk < totalHunks && hunk - wish < AHEAD && hunk != unreadable; hunk++)
++		if (find(hunk) == nullptr)
++			return hunk;
++	return NO_HUNK;
++}
++
++// Reads a hunk into the slot that wasn't used for the longest time. The lock is let go meanwhile
++bool CHDDisc::readHunk(std::unique_lock<std::mutex>& lock, u32 hunk)
++{
++	reading = true;
++	lock.unlock();
++	if (spare == nullptr)
++		spare.reset(new (std::nothrow) u8[hunkbytes]);
++	const bool good = spare != nullptr && chd_read(chd, hunk, spare.get()) == CHDERR_NONE;
++	lock.lock();
++	reading = false;
++	if (good)
++	{
++		Slot *oldest = &slots[0];
++		// Large hunks would take too much memory
++		for (u32 i = 1; i < (hunkbytes <= LARGE ? SLOTS : 2); i++)
++			if (slots[i].used < oldest->used)
++				oldest = &slots[i];
++		std::swap(oldest->mem, spare);
++		oldest->hunk = hunk;
++		oldest->used = ++uses;
++	}
++	else
++		unreadable = hunk;
++	changed.notify_all();
++	return good;
++}
++
++void CHDDisc::readAhead()
++{
++	std::unique_lock<std::mutex> lock(mutex);
++	while (true)
++	{
++		u32 hunk = NO_HUNK;
++		changed.wait(lock, [&] {
++			return ending || (!reading && !waiting && (hunk = nextWished()) != NO_HUNK);
++		});
++		if (ending)
++			return;
++		readHunk(lock, hunk);
++	}
++}
++
++bool CHDDisc::read(u32 hunk, u32 offset, u8 *dst, u32 length)
++{
++	if (hunk >= totalHunks)
++		return false;
++	std::unique_lock<std::mutex> lock(mutex);
++	Slot *slot = find(hunk);
++	if (slot == nullptr)
++	{
++		// The thread may be at this very one
++		waiting = true;
++		changed.wait(lock, [this] { return !reading; });
++		waiting = false;
++		slot = find(hunk);
++		if (slot == nullptr)
++		{
++			if (!readHunk(lock, hunk))
++				return false;
++			slot = find(hunk);
++		}
++	}
++	slot->used = ++uses;
++	memcpy(dst, slot->mem.get() + offset, length);
++	if (hunk == lastHunk)
++		return true;
++
++	const bool next = hunk != 0 && find(hunk - 1) != nullptr;
++	inOrder = next ? inOrder + 1 : 0;
++	lastHunk = hunk;
++	wish = next && inOrder >= 4 && hunkbytes <= LARGE ? hunk + 1 : NO_HUNK;
++	if (wish != NO_HUNK && !thread.joinable())
++	{
++		try {
++			thread = std::thread(&CHDDisc::readAhead, this);
++		} catch (const std::system_error&) {
++			wish = NO_HUNK;
++		}
++	}
++	lock.unlock();
++	changed.notify_all();
++	return true;
++}
++
+ struct CHDTrack : TrackFile
+ {
+ 	CHDDisc* disc;
+@@ -48,20 +194,10 @@ struct CHDTrack : TrackFile
+ 	{
+ 		u32 fad_offs = FAD + Offset;
+ 		u32 hunk=(fad_offs)/disc->sph;
+-		if (disc->old_hunk!=hunk)
+-		{
+-			if (chd_read(disc->chd,hunk,disc->hunk_mem) != CHDERR_NONE)
+-			{
+-				// It may have been written over in part
+-				disc->old_hunk = 0xFFFFFFFF;
+-				return false;
+-			}
+-			disc->old_hunk = hunk;
+-		}
+-
+ 		u32 hunk_ofs = fad_offs%disc->sph;
+ 
+-		memcpy(dst, disc->hunk_mem + hunk_ofs * (2352+96), fmt);
++		if (!disc->read(hunk, hunk_ofs * (2352+96), dst, fmt))
++			return false;
+ 
+ 		if (swap_bytes)
+ 		{
+@@ -132,8 +268,7 @@ void CHDDisc::tryOpen(const char* file)
+ 	hunkbytes = head->hunkbytes;
+ 	if (hunkbytes == 0 || hunkbytes > 64_MB)
+ 		throw FlycastException("Invalid CHD file");
+-	hunk_mem = new u8[hunkbytes];
+-	old_hunk=0xFFFFFFF;
++	totalHunks = head->totalhunks;
+ 
+ 	sph = hunkbytes/(2352+96);
+ 
