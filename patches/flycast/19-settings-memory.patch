@@ -1,0 +1,51 @@
+The settings' memory is written only when it changed.
+
+diff --git a/core/hw/flashrom/flashrom.cpp b/core/hw/flashrom/flashrom.cpp
+index 5941cb6..e24a09e 100644
+--- a/core/hw/flashrom/flashrom.cpp
++++ b/core/hw/flashrom/flashrom.cpp
+@@ -42,6 +42,8 @@ void MemChip::Load(const u8 *data, size_t size)
+ 
+ void WritableChip::Save(const std::string& file)
+ {
++	if (file == saved_filename && memcmp(saved.data(), data + write_protect_size, saved.size()) == 0)
++		return;
+ 	// Beside the old one, which stays until this one is whole
+ 	const std::string draft = file + ".new";
+ 	FILE *f = nowide::fopen(draft.c_str(), "wb");
+@@ -56,7 +58,10 @@ void WritableChip::Save(const std::string& file)
+ 	{
+ 		ERROR_LOG(FLASHROM, "Failed or truncated write to flash file '%s'", file.c_str());
+ 		nowide::remove(draft.c_str());
++		return;
+ 	}
++	saved.assign(data + write_protect_size, data + size);
++	saved_filename = file;
+ }
+ 
+ bool MemChip::Load(const std::string &prefix, const std::string &names_ro, const std::string &title)
+diff --git a/core/hw/flashrom/flashrom.h b/core/hw/flashrom/flashrom.h
+index b5a1e3b..8c16229 100644
+--- a/core/hw/flashrom/flashrom.h
++++ b/core/hw/flashrom/flashrom.h
+@@ -18,6 +18,8 @@
+ #include "types.h"
+ #include "serialize.h"
+ #include <cmath>
++#include <string>
++#include <vector>
+ 
+ struct MemChip
+ {
+@@ -73,6 +75,11 @@ public:
+ 
+ struct WritableChip : MemChip
+ {
++private:
++	// What was written last, and where
++	std::string saved_filename;
++	std::vector<u8> saved;
++
+ protected:
+ 	WritableChip(u32 size, u32 write_protect_size = 0)
+ 		: MemChip(size, write_protect_size) {}
