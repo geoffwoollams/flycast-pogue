@@ -294,6 +294,7 @@ void SaveState(int slot, bool menu)
   r.saving_since = SDL_GetTicks();
   const bool taken = states::Save(slot);
   r.saving_held = int(SDL_GetTicks() - r.saving_since);
+  r.measured_at = 0, r.off = 0; // the second in which this held the game up says nothing about the display's rhythm
   if (!taken) StateIsSaved(false);
 }
 
@@ -308,6 +309,7 @@ bool LoadState(int slot)
   const uint64_t start = SDL_GetTicks();
   const bool worked = states::Load(slot);
   Log("state %d: %s in %d ms", slot + 1, worked ? "loaded" : "error not loaded", int(SDL_GetTicks() - start));
+  r.measured_at = 0, r.off = 0; // the second in which this held the game up says nothing about the display's rhythm
   if (worked) r.next_disc = -1;
   lan::Again();
   ShowDiscs();
