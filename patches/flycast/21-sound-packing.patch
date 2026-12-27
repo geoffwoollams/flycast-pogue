@@ -1,0 +1,30 @@
+The sound processor's numbers are packed without a loop.
+
+diff --git a/core/hw/aica/dsp.cpp b/core/hw/aica/dsp.cpp
+index 7cbbfc3..f16ea8e 100644
+--- a/core/hw/aica/dsp.cpp
++++ b/core/hw/aica/dsp.cpp
+@@ -1,5 +1,6 @@
+ #include "dsp.h"
+ #include "aica.h"
++#include <bit>
+ /*
+ 	DSP rec_v1
+ 
+@@ -26,14 +27,8 @@ u16 DYNACALL PACK(s32 val)
+ {
+ 	int sign = (val >> 23) & 0x1;
+ 	u32 temp = (val ^ (val << 1)) & 0xFFFFFF;
+-	int exponent = 0;
+-	for (int k = 0; k < 12; k++)
+-	{
+-		if (temp & 0x800000)
+-			break;
+-		temp <<= 1;
+-		exponent += 1;
+-	}
++	// how many bits after the sign are like it, up to 12
++	const int exponent = std::countl_zero(temp << 8 | 1 << 19);
+ 	if (exponent < 12)
+ 		val <<= exponent;
+ 	else

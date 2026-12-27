@@ -1,0 +1,16 @@
+Exact transparency: the drawing was started before there was anything to draw with, as soon as a controller was set, and crashed.
+
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index f3290bc..2b26612 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -926,7 +926,8 @@ static void update_variables(bool first_startup)
+ 		config::PerStripSorting = var.value != nullptr && !strcmp(var.value, "per-strip (fast, least accurate)");
+ 	}
+ 
+-	if (!first_startup && previous_renderer != config::RendererType) {
++	// Without a context yet, it is made for the new one when that comes
++	if (!first_startup && previous_renderer != config::RendererType && GraphicsContext::Instance() != nullptr) {
+ 		rend_term_renderer();
+ 		rend_init_renderer();
+ 	}

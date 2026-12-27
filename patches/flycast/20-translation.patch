@@ -1,0 +1,392 @@
+Translated code for x86-64 goes straight on to the next block, and reads and writes the console's memory without a call.
+Registers are only put away for what needs it. The upper halves of the wide ones are cleared after use: SSE code is slow otherwise.
+
+diff --git a/core/rec-x64/rec_x64.cpp b/core/rec-x64/rec_x64.cpp
+index b78ffc9..95fcaac 100644
+--- a/core/rec-x64/rec_x64.cpp
++++ b/core/rec-x64/rec_x64.cpp
+@@ -45,7 +45,6 @@ namespace MemOp {
+ }
+ namespace MemType {
+ 	enum {
+-		Fast,
+ 		StoreQueue,
+ 		Slow,
+ 		Count
+@@ -53,7 +52,10 @@ namespace MemType {
+ }
+ 
+ static const void *MemHandlers[MemType::Count][MemSize::Count][MemOp::Count];
+-static const u8 *MemHandlerStart, *MemHandlerEnd;
++// Copies of the fast accesses to memory, to know them by when one faults
++static const u8 *FastAccess[MemSize::Count][MemOp::Count];
++static size_t FastAccessSize[MemSize::Count][MemOp::Count];
++constexpr size_t FAST_ACCESS_ADDRESS = 17;	// bytes before the instruction that reads or writes
+ static UnwindInfo unwinder;
+ #ifndef _WIN32
+ static float xmmSave[4];
+@@ -233,7 +235,7 @@ public:
+ 					genMmuLookup(block, op, 0);
+ 
+ 					int size = op.size == 1 ? MemSize::S8 : op.size == 2 ? MemSize::S16 : op.size == 4 ? MemSize::S32 : MemSize::S64;
+-					GenCall((void (*)())MemHandlers[optimise ? MemType::Fast : MemType::Slow][size][MemOp::R], mmu_enabled());
++					genAccess(size, MemOp::R, optimise);
+ 
+ #if ALLOC_F64 == false
+ 					if (size == MemSize::S64)
+@@ -280,7 +282,7 @@ public:
+ 						shil_param_to_host_reg(op.rs2, call_regs64[1]);
+ 
+ 					int size = op.size == 1 ? MemSize::S8 : op.size == 2 ? MemSize::S16 : op.size == 4 ? MemSize::S32 : MemSize::S64;
+-					GenCall((void (*)())MemHandlers[optimise ? MemType::Fast : MemType::Slow][size][MemOp::W], mmu_enabled());
++					genAccess(size, MemOp::W, optimise);
+ 				}
+ 			}
+ 			break;
+@@ -398,6 +400,7 @@ public:
+ 					vmovaps(zmm1, zword[rcx]);
+ 					vmovaps(zword[rax], zmm1);
+ 					vmovaps(zword[rcx], zmm0);
++					vzeroupper();	// otherwise all SSE code after it is slowed down
+ 				}
+ 				else if (cpu.has(Cpu::tAVX))
+ 				{
+@@ -410,6 +413,7 @@ public:
+ 					vmovaps(ymm1, yword[rcx + 32]);
+ 					vmovaps(yword[rax + 32], ymm1);
+ 					vmovaps(yword[rcx + 32], ymm0);
++					vzeroupper();
+ 				}
+ 				else
+ 				{
+@@ -536,6 +540,21 @@ public:
+ 
+ 		L(exit_block);
+ 		add(rsp, STACK_ALIGN);
++		if (!mmu_enabled())
++		{
++			// Go straight to the next block as long as the time slice lasts: what the main loop does, without
++			// going back to it. Blocks that aren't there yet have the function that makes them in the table
++			Xbyak::Label slice_done;
++			mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
++			cmp(dword[rax], 0);
++			jle(slice_done, T_SHORT);
++			mov(rax, (uintptr_t)&sh4ctx.pc);
++			mov(eax, dword[rax]);
++			and_(eax, FPCB_MASK << 1);
++			mov(rcx, (uintptr_t)p_sh4rcb->fpcb);
++			jmp(qword[rcx + rax * 4]);
++			L(slice_done);
++		}
+ 		ret();
+ 
+ 		ready();
+@@ -761,52 +780,33 @@ public:
+ 		codeBuffer.advance(getSize());
+ 	}
+ 
+-	bool rewriteMemAccess(host_context_t &context)
++	// The fast access whose instruction at pc faulted
++	static u8 *findFastAccess(uintptr_t pc, int& size, int& op)
+ 	{
+-		if (!addrspace::virtmemEnabled())
+-			return false;
+-
+-		//printf("rewriteMemAccess pc %p\n", context.pc);
+-		if (context.pc < (size_t)MemHandlerStart || context.pc >= (size_t)MemHandlerEnd)
+-			return false;
+-
+-		u8 *retAddr = *(u8 **)context.rsp;
+-		void *ca = *(s32 *)(retAddr - 4) + retAddr;
+-		for (int size = 0; size < MemSize::Count; size++)
+-		{
+-			for (int op = 0; op < MemOp::Count; op++)
+-			{
+-				if ((void *)MemHandlers[MemType::Fast][size][op] != ca)
+-					continue;
+-
+-				//found !
+-				const u8 *start = getCurr();
+-				u32 memAddress = context.r9;
+-				if (op == MemOp::W && size >= MemSize::S32 && (memAddress >> 26) == 0x38)
+-					call(MemHandlers[MemType::StoreQueue][size][MemOp::W]);
+-				else
+-					call(MemHandlers[MemType::Slow][size][op]);
+-				verify(getCurr() - start == 5);
+-
+-				ready();
++		u8 *start = (u8 *)pc - FAST_ACCESS_ADDRESS;
++		for (size = 0; size < MemSize::Count; size++)
++			for (op = 0; op < MemOp::Count; op++)
++				if (FastAccess[size][op] != nullptr && memcmp(start, FastAccess[size][op], FastAccessSize[size][op]) == 0)
++					return start;
++		return nullptr;
++	}
+ 
+-				context.pc = (uintptr_t)(retAddr - 5);
+-				// remove the call from the stack
+-				context.rsp += 8;
+-				//restore the addr from r9 to arg0 (rcx or rdi) so it's valid again
++	// Makes a call of a handler of it. The address and the value are still in the registers for arguments
++	void rewriteMemAccess(host_context_t &context, int size, int op)
++	{
+ #ifdef _WIN32
+-				context.rcx = memAddress;
++		const u32 memAddress = context.rcx;
+ #else
+-				context.rdi = memAddress;
++		const u32 memAddress = context.rdi;
+ #endif
+-
+-				return true;
+-			}
+-		}
+-		ERROR_LOG(DYNAREC, "rewriteMemAccess code not found: host pc %p", (void *)context.pc);
+-		die("Failed to match the code");
+-
+-		return false;
++		const uintptr_t start = (uintptr_t)getCurr();
++		if (op == MemOp::W && size >= MemSize::S32 && (memAddress >> 26) == 0x38)
++			call(MemHandlers[MemType::StoreQueue][size][MemOp::W]);
++		else
++			call(MemHandlers[MemType::Slow][size][op]);
++		nop(FastAccessSize[size][op] - getSize());
++		ready();
++		context.pc = start;
+ 	}
+ 
+ private:
+@@ -1111,7 +1111,6 @@ private:
+ 		// make sure the memory handlers are set
+ 		verify(ReadMem8 != nullptr);
+ 
+-		MemHandlerStart = getCurr();
+ 		for (int type = 0; type < MemType::Count; type++)
+ 		{
+ 			for (int size = 0; size < MemSize::Count; size++)
+@@ -1119,44 +1118,7 @@ private:
+ 				for (int op = 0; op < MemOp::Count; op++)
+ 				{
+ 					MemHandlers[type][size][op] = getCurr();
+-					if (type == MemType::Fast && addrspace::virtmemEnabled())
+-					{
+-						mov(rax, (uintptr_t)addrspace::ram_base);
+-						mov(r9, call_regs64[0]);
+-						and_(call_regs[0], 0x1FFFFFFF);
+-
+-						switch (size)
+-						{
+-						case MemSize::S8:
+-							if (op == MemOp::R)
+-								movsx(eax, byte[rax + call_regs64[0]]);
+-							else
+-								mov(byte[rax + call_regs64[0]], call_regs[1].cvt8());
+-							break;
+-
+-						case MemSize::S16:
+-							if (op == MemOp::R)
+-								movsx(eax, word[rax + call_regs64[0]]);
+-							else
+-								mov(word[rax + call_regs64[0]], call_regs[1].cvt16());
+-							break;
+-
+-						case MemSize::S32:
+-							if (op == MemOp::R)
+-								mov(eax, dword[rax + call_regs64[0]]);
+-							else
+-								mov(dword[rax + call_regs64[0]], call_regs[1]);
+-							break;
+-
+-						case MemSize::S64:
+-							if (op == MemOp::R)
+-								mov(rax, qword[rax + call_regs64[0]]);
+-							else
+-								mov(qword[rax + call_regs64[0]], call_regs64[1]);
+-							break;
+-						}
+-					}
+-					else if (type == MemType::StoreQueue)
++					if (type == MemType::StoreQueue)
+ 					{
+ 						if (op != MemOp::W || size < MemSize::S32)
+ 							continue;
+@@ -1176,64 +1138,99 @@ private:
+ 						ret();
+ 						L(no_sqw);
+ 						if (size == MemSize::S32)
+-							jmp((const void *)addrspace::write32);	// tail call
++							genSlowAccess((const void *)addrspace::write32);
+ 						else
+-							jmp((const void *)addrspace::write64);	// tail call
+-						continue;
++							genSlowAccess((const void *)addrspace::write64);
+ 					}
+ 					else
+ 					{
+ 						// Slow path
+-						if (op == MemOp::R)
+-						{
+-							switch (size) {
+-							case MemSize::S8:
+-								sub(rsp, STACK_ALIGN);
+-								call((const void *)addrspace::read8);
+-								movsx(eax, al);
+-								add(rsp, STACK_ALIGN);
+-								break;
+-							case MemSize::S16:
+-								sub(rsp, STACK_ALIGN);
+-								call((const void *)addrspace::read16);
+-								movsx(eax, ax);
+-								add(rsp, STACK_ALIGN);
+-								break;
+-							case MemSize::S32:
+-								jmp((const void *)addrspace::read32);	// tail call
+-								continue;
+-							case MemSize::S64:
+-								jmp((const void *)addrspace::read64);	// tail call
+-								continue;
+-							default:
+-								die("1..8 bytes");
+-							}
+-						}
+-						else
+-						{
+-							switch (size) {
+-							case MemSize::S8:
+-								jmp((const void *)addrspace::write8);		// tail call
+-								continue;
+-							case MemSize::S16:
+-								jmp((const void *)addrspace::write16);	// tail call
+-								continue;
+-							case MemSize::S32:
+-								jmp((const void *)addrspace::write32);	// tail call
+-								continue;
+-							case MemSize::S64:
+-								jmp((const void *)addrspace::write64);	// tail call
+-								continue;
+-							default:
+-								die("1..8 bytes");
+-							}
+-						}
++						static const void * const functions[MemSize::Count][MemOp::Count] = {
++								{ (const void *)addrspace::read8, (const void *)addrspace::write8 },
++								{ (const void *)addrspace::read16, (const void *)addrspace::write16 },
++								{ (const void *)addrspace::read32, (const void *)addrspace::write32 },
++								{ (const void *)addrspace::read64, (const void *)addrspace::write64 },
++						};
++						genSlowAccess(functions[size][op]);
++						if (op == MemOp::R && size == MemSize::S8)
++							movsx(eax, al);
++						else if (op == MemOp::R && size == MemSize::S16)
++							movsx(eax, ax);
+ 					}
+ 					ret();
+ 				}
+ 			}
+ 		}
+-		MemHandlerEnd = getCurr();
++		if (addrspace::virtmemEnabled())
++			for (int size = 0; size < MemSize::Count; size++)
++				for (int op = 0; op < MemOp::Count; op++)
++				{
++					FastAccess[size][op] = getCurr();
++					genFastAccess(size, op);
++					FastAccessSize[size][op] = getCurr() - FastAccess[size][op];
++				}
++	}
++
++	void genAccess(int size, int op, bool fast)
++	{
++		if (fast && addrspace::virtmemEnabled())
++			genFastAccess(size, op);
++		else
++			call(MemHandlers[MemType::Slow][size][op]);
++	}
++
++	// Always the same bytes for the same size and op
++	void genFastAccess(int size, int op)
++	{
++		const size_t start = getSize();
++		mov(r9, (uintptr_t)addrspace::ram_base);
++		mov(eax, call_regs[0]);
++		and_(eax, 0x1FFFFFFF);
++		verify(getSize() - start == FAST_ACCESS_ADDRESS);
++		const Xbyak::RegExp address = r9 + rax;
++		switch (size)
++		{
++		case MemSize::S8:
++			if (op == MemOp::R)
++				movsx(eax, byte[address]);
++			else
++				mov(byte[address], call_regs[1].cvt8());
++			break;
++		case MemSize::S16:
++			if (op == MemOp::R)
++				movsx(eax, word[address]);
++			else
++				mov(word[address], call_regs[1].cvt16());
++			break;
++		case MemSize::S32:
++			if (op == MemOp::R)
++				mov(eax, dword[address]);
++			else
++				mov(dword[address], call_regs[1]);
++			break;
++		case MemSize::S64:
++			if (op == MemOp::R)
++				mov(rax, qword[address]);
++			else
++				mov(qword[address], call_regs64[1]);
++			break;
++		}
++	}
++
++	// The memory handlers keep the allocated float registers themselves, so that the usual, fast access needn't
++	void genSlowAccess(const void *function)
++	{
++		sub(rsp, STACK_ALIGN);
++#ifndef _WIN32
++		for (int i = 0; i < 4; i++)
++			movd(ptr[rip + &xmmSave[i]], Xbyak::Xmm(8 + i));
++#endif
++		call(function);
++#ifndef _WIN32
++		for (int i = 0; i < 4; i++)
++			movd(Xbyak::Xmm(8 + i), ptr[rip + &xmmSave[i]]);
++#endif
++		add(rsp, STACK_ALIGN);
+ 	}
+ 
+ 	void saveXmmRegisters()
+@@ -1371,19 +1368,24 @@ public:
+ 		if (codeBuffer == nullptr)
+ 			// init() not called yet
+ 			return false;
+-		u8 *retAddr = *(u8**)context.rsp - 5;
+-		if (retAddr < (u8*)codeBuffer->getBase() || retAddr >= (u8*)codeBuffer->getBase() + codeBuffer->getSize())
++		if (context.pc < (uintptr_t)codeBuffer->getBase() + FAST_ACCESS_ADDRESS
++				|| context.pc >= (uintptr_t)codeBuffer->getBase() + codeBuffer->getSize())
++			return false;
++		int size, op;
++		u8 *access = BlockCompiler::findFastAccess(context.pc, size, op);
++		if (access == nullptr)
+ 			return false;
+-		virtmem::jit_set_exec(retAddr, 16, false);
++		virtmem::jit_set_exec(access, 32, false);
+ 
+-		BlockCompiler compiler(*sh4ctx, *codeBuffer, retAddr);
+-		bool rc = false;
++		BlockCompiler compiler(*sh4ctx, *codeBuffer, access);
++		bool rc = true;
+ 		try {
+-			rc = compiler.rewriteMemAccess(context);
++			compiler.rewriteMemAccess(context, size, op);
+ 		} catch (const Xbyak::Error& e) {
+ 			ERROR_LOG(DYNAREC, "Fatal xbyak error: %s", e.what());
++			rc = false;
+ 		}
+-		virtmem::jit_set_exec(retAddr, 16, true);
++		virtmem::jit_set_exec(access, 32, true);
+ 		return rc;
+ 	}
+ 

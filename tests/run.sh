@@ -150,6 +150,12 @@ fast on
 510 term
 S
 red "options/1"; log options "told to end"
+play exact "$game" 0 --set transparency=exact <<'S'
+fast on
+500 shot @1.png
+510 quit
+S
+red "exact/1"
 LP_NO_RAST=true play change "$work/discs/set/Two Discs (USA) (Disc 1)/Two Discs (USA) (Disc 1).gdi" 0 <<'S'
 fast on
 300 disc 2
