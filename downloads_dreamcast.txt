@@ -12,4 +12,4 @@
 #
 # ---- entries
 
-runtime v0.1.0 a6e5fe6b9261eaf6c5b6107aacc4dbed69815f21f486a471a30ee446b740b608 0 https://github.com/geoffwoollams/flycast-pogue/releases/download/v0.1.0/flycast-pogue-x86_64.tar.xz
+runtime flycast-pogue2 8741412709e2b8b49e03b8024075775bf16818326d7045d9507e04593303218c 0 https://github.com/geoffwoollams/flycast-pogue/releases/download/flycast-pogue2/flycast-pogue-x86_64.tar.xz
