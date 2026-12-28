@@ -242,25 +242,32 @@ index 8842810..34dddae 100755
  
  // FIXME modules should save their scheduling data so that it doesn't depend on their scheduler id
 diff --git a/core/serialize.cpp b/core/serialize.cpp
-index 7491265..19a8dd1 100644
+index 7491265..5e78479 100644
 --- a/core/serialize.cpp
 +++ b/core/serialize.cpp
-@@ -86,11 +86,11 @@ void dc_deserialize(Deserializer& deser)
+@@ -85,12 +85,15 @@ void dc_deserialize(Deserializer& deser)
+ 
  	naomi_Deserialize(deser);
  
- 	deser >> config::Broadcast.get();
+-	deser >> config::Broadcast.get();
 -	verify(config::Broadcast >= 0 && config::Broadcast <= 4);
-+	Deserializer::check(config::Broadcast >= 0 && config::Broadcast <= 4);
- 	deser >> config::Cable.get();
+-	deser >> config::Cable.get();
 -	verify(config::Cable >= 0 && config::Cable <= 3);
-+	Deserializer::check(config::Cable >= 0 && config::Cable <= 3);
- 	deser >> config::Region.get();
+-	deser >> config::Region.get();
 -	verify(config::Region >= 0 && config::Region <= 3);
-+	Deserializer::check(config::Region >= 0 && config::Region <= 3);
++	// None of them is a setting before all are right
++	int broadcast, cable, region;
++	deser >> broadcast;
++	deser >> cable;
++	deser >> region;
++	Deserializer::check(broadcast >= 0 && broadcast <= 4 && cable >= 0 && cable <= 3 && region >= 0 && region <= 3);
++	config::Broadcast.get() = broadcast;
++	config::Cable.get() = cable;
++	config::Region.get() = region;
  
  	naomi_cart_deserialize(deser);
  	reios_deserialize(deser);
-@@ -103,6 +103,7 @@ void dc_deserialize(Deserializer& deser)
+@@ -103,6 +106,7 @@ void dc_deserialize(Deserializer& deser)
  Deserializer::Deserializer(const void *data, size_t limit, bool rollback)
  	: SerializeBase(limit, rollback), data((const u8 *)data)
  {
@@ -268,7 +275,7 @@ index 7491265..19a8dd1 100644
  	if (!memcmp(data, "RASTATE\001", 8))
  	{
  		// RetroArch savestates now have several sections: MEM, ACHV, RPLY, etc.
-@@ -118,7 +119,7 @@ Deserializer::Deserializer(const void *data, size_t limit, bool rollback)
+@@ -118,7 +122,7 @@ Deserializer::Deserializer(const void *data, size_t limit, bool rollback)
  			{
  				// That's the part we're interested in
  				this->data = p;

@@ -96,7 +96,7 @@ index 0f6b0b6..644bec9 100644
  
  	throw FlycastException(i18n::Ts("Unknown disk format"));
 diff --git a/core/imgread/cue.cpp b/core/imgread/cue.cpp
-index 40d6fea..7716e4e 100644
+index 40d6fea..f481f46 100644
 --- a/core/imgread/cue.cpp
 +++ b/core/imgread/cue.cpp
 @@ -106,7 +106,7 @@ Disc* cue_parse(const char* file, std::vector<u8> *digest)
@@ -145,6 +145,15 @@ index 40d6fea..7716e4e 100644
  				cuesheet >> token;
  				int indexFAD = 0;
  				int min = 0, sec = 0, frame = 0;
+@@ -235,6 +239,8 @@ Disc* cue_parse(const char* file, std::vector<u8> *digest)
+ 				DEBUG_LOG(GDROM, "file[%zd] \"%s\": session %d type %s FAD:%d -> %d %s", disc->tracks.size() + 1, track_filename.c_str(),
+ 						session_number, track_type.c_str(), t.StartFAD, t.EndFAD, t.isrc.empty() ? "" : ("ISRC " + t.isrc).c_str());
+ 				hostfs::File *track_file = hostfs::storage().openFile(track_filename, "rb");
++				if (track_file == nullptr)
++					throw FlycastException(strprintf(i18n::T("CUE file: cannot open track %s"), track_filename.c_str()));
+ 				t.file = new RawTrackFile(track_file, indexFAD * track_secsize, t.StartFAD, track_secsize);
+ 				disc->tracks.push_back(t);
+ 				if (disc->tracks.size() >= 2) {
 diff --git a/core/imgread/gdi.cpp b/core/imgread/gdi.cpp
 index ae69106..2744317 100644
 --- a/core/imgread/gdi.cpp
@@ -190,7 +199,7 @@ index 31119db..de39e69 100644
  	u32 startFad = decode_iso733(dir->extent) + 150;
  	u32 len = decode_iso733(dir->size);
 diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
-index 0ecde79..cf0a0ac 100644
+index 0ecde79..70734fe 100644
 --- a/core/reios/reios.cpp
 +++ b/core/reios/reios.cpp
 @@ -92,6 +92,10 @@ static bool reios_locate_bootfile(const char* bootfile)

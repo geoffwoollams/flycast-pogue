@@ -111,7 +111,7 @@ flycast/core/deps/xbyak https://github.com/herumi/xbyak.git 0d67fd1530016b7c56f3
     /*
     !/COPYRIGHT
     !/xbyak/
-SDL3 https://github.com/libsdl-org/SDL.git 147a8ee32dbf9ac02f3794964490687b6bbda1bc
+SDL3 https://github.com/libsdl-org/SDL.git 4efb4a0d95e8187a77f2574d197e6843e483c5bf
     /*.md
     !/README.md
     !/CREDITS.md

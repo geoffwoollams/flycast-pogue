@@ -1,0 +1,16 @@
+Once the console's memory is given back, no address leads there any more. From flycast's d207cd9.
+
+diff --git a/core/hw/mem/addrspace.cpp b/core/hw/mem/addrspace.cpp
+index c08cb8e..3e4f6e7 100644
+--- a/core/hw/mem/addrspace.cpp
++++ b/core/hw/mem/addrspace.cpp
+@@ -398,6 +398,9 @@ static void termMappings()
+ 		aica::aica_ram.free();
+ 		free_pages(elan::RAM);
+ 		elan::RAM = nullptr;
++		// Don't leave the address map pointing at freed memory. A null entry
++		// routes accesses to handler 0 (not mapped), which touches nothing.
++		memset(memInfo_ptr, 0, sizeof(memInfo_ptr));
+ 	}
+ }
+ 
