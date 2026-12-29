@@ -78,6 +78,7 @@ struct Device
 std::map<std::string, int> s_players; // a device's id: its port
 std::map<SDL_JoystickID, Device> s_devices; // 0: the keyboard
 bool s_only; // the devices of s_players, and no others
+PogueOverlaySDL3* s_helper;
 
 // The console's own keyboard and mouse, in these ports; -1: it has none
 int s_keyboard = -1, s_mouse = -1;
@@ -297,6 +298,8 @@ void Add(const Known& now)
 
 void Shake(Device& device, uint16_t strong, uint16_t weak)
 {
+  // (one that another program has now is that one's to shake)
+  if (device.gamepad && !pogue_overlay_sdl3_hears(s_helper, SDL_GetGamepadID(device.gamepad))) strong = weak = 0;
   // The controller stops by itself after a while, should this program be gone
   const uint64_t now = SDL_GetTicks();
   if (strong == device.shake[0] && weak == device.shake[1] && (!(strong | weak) || now - device.shaken_at < 1000)) return;
@@ -348,6 +351,16 @@ void Prepare()
 {
   // The window of another copy may be the one in front
   if (s_only) SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1", SDL_HINT_OVERRIDE);
+}
+
+void Share(PogueOverlaySDL3* helper)
+{
+  s_helper = helper;
+  if (!s_only) return;
+  std::vector<const char*> ids;
+  for (const auto& [id, port] : s_players) ids.push_back(id.c_str());
+  static const char* none;
+  pogue_overlay_sdl3_give(helper, ids.empty() ? &none : ids.data(), int(ids.size()));
 }
 
 void Open(int keyboard, int mouse)

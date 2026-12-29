@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+#include <pogue_overlay_sdl3.h>
+
 #include <SDL3/SDL.h>
 #include <libretro.h>
 
@@ -31,6 +33,8 @@ namespace input {
 int Players();
 // Before SDL starts
 void Prepare();
+// After that, and before SDL looks for controllers. The helper has SDL keep to those that are this copy's now
+void Share(PogueOverlaySDL3* helper);
 // The ports the console's own keyboard and mouse are in, or -1: then the player's keyboard is a controller
 void Open(int keyboard, int mouse);
 bool HasMouse();
