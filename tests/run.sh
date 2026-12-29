@@ -57,6 +57,9 @@ id=$("$program" info "$work/discs/Test Game (Europe)" | sed -n 's/.*"id": "\(.*\
 [ "$("$program" saves "$work/discs/Test Game (Europe)" | tr -d ' \n')" = "{\"saves\":[\"cards/$id\"],\"shared\":false}" ] && ok || bad saves
 [ "$("$program" saves "$work/discs/Test Game (Europe)" --set memory_cards=shared | tr -d ' \n')" = "{\"saves\":[\"cards/shared\"],\"shared\":true}" ] && ok || bad "saves, shared"
 
+"$program" update now 2> /dev/null; [ $? = 2 ] && ok || bad "update takes nothing else"
+mkdir -p "$work/pogue/a/runtime"; cp "$program" "$work/pogue/a/runtime/flycast-pogue"
+got=$("$work/pogue/a/runtime/flycast-pogue" update 2>&1); [ "$? $got" = "1 flycast-pogue: this one belongs to Pogue, which updates it" ] && ok || bad "update of Pogue's own copy: $got"
 # play NAME PATH EXPECTED-STATUS [OPTION...] < SCRIPT, whose @ is the test's own folder
 play() {
     local name=$1 path=$2 status=$3; shift 3

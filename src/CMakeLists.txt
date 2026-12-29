@@ -109,5 +109,5 @@ set_property(SOURCE data.S APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_BINARY_D
 target_compile_definitions(flycast-pogue PRIVATE FLYCAST_POGUE_VERSION="${FLYCAST_POGUE_VERSION}")
 target_compile_options(flycast-pogue PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-unused-parameter -Wno-unused-function>)
 target_include_directories(flycast-pogue PRIVATE ${POGUE_OVERLAY}/examples)
-target_link_libraries(flycast-pogue PRIVATE flycast pogue-overlay-sdl3 SDL3::SDL3 Threads::Threads)
+target_link_libraries(flycast-pogue PRIVATE flycast pogue-overlay-sdl3 pogue-update SDL3::SDL3 Threads::Threads)
 target_link_options(flycast-pogue PRIVATE -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-z,relro,-z,now)
