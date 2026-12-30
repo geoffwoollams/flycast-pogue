@@ -33,6 +33,7 @@ entry() { echo "$1 $tag $(sha256sum "$out/$2" | cut -d' ' -f1) 0 https://github.
     entry runtime flycast-pogue-x86_64.tar.xz
     [ -z "$arm64" ] || entry runtime/arm64 flycast-pogue-aarch64.tar.xz
 } > "$work/list"
+# the deltas from the release before, and SHA256SUMS
+upstream/pogue-overlay/update/release_deltas.py flycast-pogue "$tag" "$out" flycast-pogue-x86_64.tar.xz ${arm64:+flycast-pogue-aarch64.tar.xz}
 cp "$work/list" downloads_dreamcast.txt
-(cd "$out" && sha256sum -- *.tar.xz > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
 ls -l "$out"
