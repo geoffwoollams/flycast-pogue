@@ -4,6 +4,7 @@
 #include "audio.h"
 #include "cards.h"
 #include "core.h"
+#include "crash.h"
 #include "discs.h"
 #include "graphics.h"
 #include "input.h"
@@ -13,6 +14,7 @@
 #include "states.h"
 #include "video.h"
 #include "watch.h"
+#include "version.h" // (the core's, which src/CMakeLists.txt writes)
 
 #include <pogue_overlay_gl.h>
 #include <pogue_overlay_sdl3.h>
@@ -68,14 +70,16 @@ struct Runner
 };
 Runner r;
 
-void Crashed(int number)
+void Crashed(int number, siginfo_t* info, void* context)
 {
+  crashed::Where(number, info, context);
   if (!watch::Ending()) graphics::TryAnother("its driver crashed");
   cards::WriteInCrash();
   static const char log[] = "error crashed: the game's program stopped by mistake\n";
   static const char json[] = "{\"error\": {\"code\": \"crashed\", \"message\": \"the emulator stopped by mistake\"}}\n";
   [[maybe_unused]] ssize_t wrote = write(LogFile(), log, sizeof log - 1);
   wrote = write(STDOUT_FILENO, json, sizeof json - 1);
+  crashed::Callers();
   std::signal(number, SIG_DFL);
   raise(number);
 }
@@ -91,10 +95,11 @@ void HandleSignals()
   static uint8_t stack[1 << 16];
   const stack_t alternate{stack, 0, sizeof stack};
   sigaltstack(&alternate, nullptr);
+  crashed::Ready();
   // The core puts one of its own before that for SIGSEGV, and passes on what isn't its
   struct sigaction crash{};
-  crash.sa_handler = Crashed;
-  crash.sa_flags = SA_ONSTACK | SA_NODEFER;
+  crash.sa_sigaction = Crashed;
+  crash.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO;
   for (const int number : {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL}) sigaction(number, &crash, nullptr);
 }
 
@@ -737,7 +742,7 @@ int Play(const Launch& launch)
   if (!cards::Lock(cards_folder)) return Fail("already-running", "the game is running already");
   const int waited = int(SDL_GetTicks() - asked);
   StartLog(graphics::AnotherTry());
-  Log("flycast-pogue %s", FLYCAST_POGUE_VERSION);
+  Log("flycast-pogue %s, core %s", FLYCAST_POGUE_VERSION, GIT_VERSION);
   if (waited > 10) Log("the game was still ending: waited %d ms for it", waited);
   const std::string& bios = launch.bios.empty() ? Get("bios") : launch.bios;
   if (!PlaceBios(bios, core_folder)) return Fail("bad-bios", "not a Dreamcast BIOS: " + bios);

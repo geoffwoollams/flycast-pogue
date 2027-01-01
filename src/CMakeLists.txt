@@ -101,7 +101,7 @@ set(POGUE_OVERLAY_DEMO OFF)
 add_subdirectory(${POGUE_OVERLAY} pogue-overlay)
 
 # ---- the program
-add_executable(flycast-pogue main.cpp arena.cpp audio.cpp cards.cpp core.cpp descramble.cpp discs.cpp game.cpp graphics.cpp input.cpp lan.cpp net.cpp peers.c
+add_executable(flycast-pogue main.cpp arena.cpp audio.cpp cards.cpp core.cpp crash.cpp descramble.cpp discs.cpp game.cpp graphics.cpp input.cpp lan.cpp net.cpp peers.c
   script.cpp settings.cpp standins.cpp states.cpp video.cpp watch.cpp data.S ${POGUE_OVERLAY}/examples/pogue_overlay_gl.c)
 set_property(SOURCE peers.c PROPERTY COMPILE_DEFINITIONS _GNU_SOURCE)
 set_property(SOURCE data.S APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/biosfont.bin;${CMAKE_CURRENT_SOURCE_DIR}/../build/arena.bin;${CMAKE_CURRENT_SOURCE_DIR}/names.txt")
